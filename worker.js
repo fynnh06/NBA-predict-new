@@ -10,12 +10,6 @@ const CORS = {
   "Cache-Control": "no-store"
 };
 
-const MODEL_VERSION = "NBA Predict Experimental v1";
-const ELO_START = 1500;
-const ELO_K = 20;
-const HOME_ELO_ADVANTAGE = 65;
-const PROBABILITY_SCALE = 6.5;
-
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), {
     status,
@@ -665,6 +659,7 @@ async function getEspnBoxscore(env, game) {
 
 function selectGamesForPlayerStats(historicalGames) {
   const selected = new Map();
+
   const teams = new Set();
 
   for (const game of historicalGames) {
@@ -787,6 +782,7 @@ async function getHistoricalPlayerStats(env, historicalGames) {
   let cacheHits = 0;
   let cacheMisses = 0;
 
+  // Kleine Batches, damit ESPN nicht mit zu vielen Anfragen belastet wird.
   for (let i = 0; i < selectedGames.length; i += 5) {
     const batch = selectedGames.slice(i, i + 5);
 
@@ -827,441 +823,26 @@ async function getHistoricalPlayerStats(env, historicalGames) {
   };
 }
 
-// ---------------- TEAM MODEL ----------------
-
-function getTeamGames(team, games) {
-  return games
-    .filter(game => game.home === team || game.away === team)
-    .sort((a, b) =>
-      new Date(a.gameTimeUTC) - new Date(b.gameTimeUTC)
-    );
-}
-
-function teamGameStats(team, game) {
-  const home = game.home === team;
-
-  return {
-    pointsFor: Number(home ? game.score.home : game.score.away),
-    pointsAgainst: Number(home ? game.score.away : game.score.home),
-    won: Number(home ? game.score.home : game.score.away) >
-      Number(home ? game.score.away : game.score.home)
-  };
-}
-
-function expectedElo(homeRating, awayRating) {
-  return 1 / (
-    1 + Math.pow(10, -(
-      homeRating + HOME_ELO_ADVANTAGE - awayRating
-    ) / 400)
-  );
-}
-
-function updateEloRatings(games) {
-  const ratings = {};
-  const timeline = [];
-
-  const sorted = [...games].sort((a, b) =>
-    new Date(a.gameTimeUTC) - new Date(b.gameTimeUTC)
-  );
-
-  for (const game of sorted) {
-    if (!ratings[game.home]) ratings[game.home] = ELO_START;
-    if (!ratings[game.away]) ratings[game.away] = ELO_START;
-
-    const homeBefore = ratings[game.home];
-    const awayBefore = ratings[game.away];
-
-    const expectedHome = expectedElo(homeBefore, awayBefore);
-    const homeWon = Number(game.score.home) > Number(game.score.away);
-    const actualHome = homeWon ? 1 : 0;
-
-    const margin = Math.abs(
-      Number(game.score.home) - Number(game.score.away)
-    );
-
-    const marginMultiplier = Math.log(margin + 1) *
-      (2.2 / (
-        Math.abs(homeBefore - awayBefore) * 0.001 + 2.2
-      ));
-
-    const change = ELO_K * marginMultiplier *
-      (actualHome - expectedHome);
-
-    timeline.push({
-      gameId: game.gameId,
-      home: game.home,
-      away: game.away,
-      homeRatingBefore: homeBefore,
-      awayRatingBefore: awayBefore,
-      expectedHome,
-      homeWon,
-      ratingChange: change
-    });
-
-    ratings[game.home] = homeBefore + change;
-    ratings[game.away] = awayBefore - change;
-  }
-
-  return { ratings, timeline };
-}
-
-function average(values) {
-  const valid = values.filter(value =>
-    Number.isFinite(value)
-  );
-
-  if (!valid.length) return null;
-
-  return valid.reduce((sum, value) => sum + value, 0) /
-    valid.length;
-}
-
-function getTeamProfile(team, priorGames, ratings, targetDate) {
-  const games = getTeamGames(team, priorGames);
-  const last5 = games.slice(-5);
-  const last10 = games.slice(-10);
-
-  const stats5 = last5.map(game => teamGameStats(team, game));
-  const stats10 = last10.map(game => teamGameStats(team, game));
-
-  const differential5 = average(
-    stats5.map(x => x.pointsFor - x.pointsAgainst)
-  );
-
-  const differential10 = average(
-    stats10.map(x => x.pointsFor - x.pointsAgainst)
-  );
-
-  const offense10 = average(stats10.map(x => x.pointsFor));
-  const defense10 = average(stats10.map(x => x.pointsAgainst));
-
-  const wins5 = stats5.filter(x => x.won).length;
-  const wins10 = stats10.filter(x => x.won).length;
-
-  let streak = 0;
-
-  if (stats10.length) {
-    const latestWon = stats10[stats10.length - 1].won;
-
-    for (let i = stats10.length - 1; i >= 0; i--) {
-      if (stats10[i].won !== latestWon) break;
-      streak += latestWon ? 1 : -1;
-    }
-  }
-
-  const lastGame = games[games.length - 1];
-  let restDays = 3;
-
-  if (lastGame?.gameTimeUTC && targetDate) {
-    const days = (
-      new Date(targetDate).getTime() -
-      new Date(lastGame.gameTimeUTC).getTime()
-    ) / 86400000;
-
-    if (Number.isFinite(days)) {
-      restDays = Math.max(0, Math.min(7, days));
-    }
-  }
-
-  return {
-    team,
-    elo: ratings[team] ?? ELO_START,
-    gamesPlayed: games.length,
-    last5: {
-      games: last5.length,
-      wins: wins5,
-      losses: last5.length - wins5,
-      pointDifferential: differential5
-    },
-    last10: {
-      games: last10.length,
-      wins: wins10,
-      losses: last10.length - wins10,
-      pointDifferential: differential10,
-      averagePointsFor: offense10,
-      averagePointsAgainst: defense10
-    },
-    streak,
-    restDays
-  };
-}
-
-function clamp(value, min, max) {
-  return Math.max(min, Math.min(max, value));
-}
-
-function logisticProbability(margin) {
-  return 1 / (
-    1 + Math.exp(-margin / PROBABILITY_SCALE)
-  );
-}
-
-function predictGame(game, priorGames, ratings, injuriesByTeam = {}) {
-  const home = getTeamProfile(
-    game.home,
-    priorGames,
-    ratings,
-    game.gameTimeUTC
-  );
-
-  const away = getTeamProfile(
-    game.away,
-    priorGames,
-    ratings,
-    game.gameTimeUTC
-  );
-
-  // Faktor 1: Teamstärke – Elo-Differenz in ungefähre Punktwerte.
-  const strength = (home.elo - away.elo) / 25;
-
-  // Faktor 2: aktuelle Form – letzte 5 und letzte 10 Spiele.
-  const form5 = (
-    (home.last5.pointDifferential ?? 0) -
-    (away.last5.pointDifferential ?? 0)
-  ) * 0.5;
-
-  const form10 = (
-    (home.last10.pointDifferential ?? 0) -
-    (away.last10.pointDifferential ?? 0)
-  ) * 0.5;
-
-  const form = form5 * 0.6 + form10 * 0.4;
-
-  // Faktor 3: Verletzungen. Keine historische Verletzungsbewertung,
-  // solange keine verlässlichen historischen Snapshots vorhanden sind.
-  const injuryAdjustment = 0;
-
-  // Faktor 4: Heimvorteil.
-  const homeAdvantage = 2.5;
-
-  // Faktor 5: Matchup aus Angriff und zugelassenen Punkten.
-  const homeOffense = home.last10.averagePointsFor ?? 110;
-  const awayOffense = away.last10.averagePointsFor ?? 110;
-  const homeDefense = home.last10.averagePointsAgainst ?? 110;
-  const awayDefense = away.last10.averagePointsAgainst ?? 110;
-
-  const homeMatchup = (homeOffense + awayDefense) / 2;
-  const awayMatchup = (awayOffense + homeDefense) / 2;
-  const matchup = (homeMatchup - awayMatchup) * 0.5;
-
-  // Faktor 6: Belastung / Erholung.
-  const schedule = clamp(
-    (home.restDays - away.restDays) * 0.35,
-    -2.5,
-    2.5
-  );
-
-  // Faktor 7: Momentum / Siegesserie.
-  const momentum = clamp(
-    (home.streak - away.streak) * 0.35,
-    -2.5,
-    2.5
-  );
-
-  // Ursprüngliche Modellgewichte.
-  // Da historische Verletzungswerte fehlen, wird der Verletzungsfaktor
-  // neutral gesetzt. Die übrigen aktiven Faktoren werden neu normiert.
-  const activeWeightTotal = 0.23 + 0.18 + 0.10 + 0.14 + 0.08 + 0.09;
-
-  const margin = (
-    strength * 0.23 +
-    form * 0.18 +
-    injuryAdjustment * 0.18 +
-    homeAdvantage * 0.10 +
-    matchup * 0.14 +
-    schedule * 0.08 +
-    momentum * 0.09
-  ) / activeWeightTotal;
-
-  const homeProbability = logisticProbability(margin);
-  const awayProbability = 1 - homeProbability;
-
-  const projectedHome = clamp(
-    (homeOffense + awayDefense) / 2,
-    75,
-    160
-  );
-
-  const projectedAway = clamp(
-    (awayOffense + homeDefense) / 2,
-    75,
-    160
-  );
-
-  const projectedMargin = projectedHome - projectedAway;
-
-  const adjustedHome = clamp(
-    (projectedHome + projectedAway + margin * 0.35 + projectedMargin) / 2,
-    75,
-    160
-  );
-
-  const adjustedAway = clamp(
-    (projectedHome + projectedAway + margin * 0.35 - projectedMargin) / 2,
-    75,
-    160
-  );
-
-  return {
-    homeWinProbability: Number((homeProbability * 100).toFixed(1)),
-    awayWinProbability: Number((awayProbability * 100).toFixed(1)),
-    expectedScore: {
-      home: Math.round(adjustedHome),
-      away: Math.round(adjustedAway)
-    },
-    projectedMargin: Number(margin.toFixed(2)),
-    factors: {
-      teamStrength: Number(strength.toFixed(2)),
-      recentForm: Number(form.toFixed(2)),
-      injuries: {
-        adjustment: 0,
-        status: "Nicht historisch validiert; neutral behandelt"
-      },
-      homeAdvantage: homeAdvantage,
-      matchup: Number(matchup.toFixed(2)),
-      schedule: Number(schedule.toFixed(2)),
-      momentum: Number(momentum.toFixed(2))
-    },
-    profiles: { home, away },
-    model: MODEL_VERSION,
-    experimental: true,
-    predictionAvailable: true,
-    validationStatus: "Noch nicht ausreichend validiert"
-  };
-}
-
-// ---------------- WALK-FORWARD BACKTEST ----------------
-
-function runBacktest(games) {
-  const sorted = [...games]
-    .filter(game =>
-      game.completed &&
-      Number.isFinite(Number(game.score.home)) &&
-      Number.isFinite(Number(game.score.away))
-    )
-    .sort((a, b) =>
-      new Date(a.gameTimeUTC) - new Date(b.gameTimeUTC)
-    );
-
-  const ratings = {};
-  const priorGames = [];
-  const results = [];
-
-  let correct = 0;
-  let brierTotal = 0;
-  let logLossTotal = 0;
-
-  for (const game of sorted) {
-    if (!ratings[game.home]) ratings[game.home] = ELO_START;
-    if (!ratings[game.away]) ratings[game.away] = ELO_START;
-
-    // Nur Informationen aus Spielen vor diesem Spiel verwenden.
-    const prediction = predictGame(
-      game,
-      priorGames,
-      ratings,
-      {}
-    );
-
-    const actualHomeWin =
-      Number(game.score.home) > Number(game.score.away);
-
-    const probability = prediction.homeWinProbability / 100;
-    const actual = actualHomeWin ? 1 : 0;
-
-    const predictedHomeWin = probability >= 0.5;
-    const isCorrect = predictedHomeWin === actualHomeWin;
-
-    if (isCorrect) correct++;
-
-    brierTotal += Math.pow(probability - actual, 2);
-
-    const safeProbability = clamp(
-      probability,
-      0.0001,
-      0.9999
-    );
-
-    logLossTotal -= (
-      actual * Math.log(safeProbability) +
-      (1 - actual) * Math.log(1 - safeProbability)
-    );
-
-    results.push({
-      gameId: game.gameId,
-      date: game.slateDate,
-      matchup: `${game.away} @ ${game.home}`,
-      actualScore: {
-        home: Number(game.score.home),
-        away: Number(game.score.away)
-      },
-      actualWinner: actualHomeWin ? game.home : game.away,
-      predictedHomeProbability: prediction.homeWinProbability,
-      predictedWinner: predictedHomeWin ? game.home : game.away,
-      correct: isCorrect
-    });
-
-    // Erst nach der Prognose das Ergebnis ins Modell aufnehmen.
-    const expected = expectedElo(
-      ratings[game.home],
-      ratings[game.away]
-    );
-
-    const margin = Math.abs(
-      Number(game.score.home) - Number(game.score.away)
-    );
-
-    const multiplier = Math.log(margin + 1) * (
-      2.2 / (
-        Math.abs(ratings[game.home] - ratings[game.away]) * 0.001 + 2.2
-      )
-    );
-
-    const actualResult = actualHomeWin ? 1 : 0;
-    const change = ELO_K * multiplier * (actualResult - expected);
-
-    ratings[game.home] += change;
-    ratings[game.away] -= change;
-
-    priorGames.push(game);
-  }
-
-  const count = results.length;
-
-  return {
-    model: MODEL_VERSION,
-    method: "Chronologisches Walk-forward-Backtesting",
-    gamesTested: count,
-    accuracy: count
-      ? Number((correct / count * 100).toFixed(2))
-      : null,
-    correctPredictions: correct,
-    incorrectPredictions: count - correct,
-    brierScore: count
-      ? Number((brierTotal / count).toFixed(4))
-      : null,
-    logLoss: count
-      ? Number((logLossTotal / count).toFixed(4))
-      : null,
-    ratingSystem: {
-      initialElo: ELO_START,
-      kFactor: ELO_K,
-      homeAdvantage: HOME_ELO_ADVANTAGE
-    },
-    limitations: [
-      "Nur der verfügbare historische Zeitraum wird getestet.",
-      "Historische Verletzungsinformationen sind nicht verfügbar und werden nicht rückwirkend verwendet.",
-      "Die aktuellen Gewichte sind experimentell und noch nicht optimiert.",
-      "Die Trefferquote allein bewertet keine Kalibrierung der Wahrscheinlichkeiten."
-    ],
-    results: results.slice(-50)
-  };
-}
-
 // ---------------- MAIN DATA ----------------
 
-async function loadCoreData(env, targetDate) {
+async function handleData(env) {
+  if (!env.STATYX_API_KEY) {
+    return json({
+      error: "Cloudflare Secret STATYX_API_KEY fehlt.",
+      games: []
+    }, 503);
+  }
+
+  if (!env.NBA_CACHE) {
+    return json({
+      error: "KV-Binding NBA_CACHE fehlt. Bitte wrangler.jsonc und Cloudflare Bindings prüfen.",
+      games: []
+    }, 503);
+  }
+
   const errors = {};
+  const targetDate = getTargetSlateDate();
+
   let statyxRows = [];
   let statyxGames = [];
   let espnGames = [];
@@ -1336,38 +917,8 @@ async function loadCoreData(env, targetDate) {
     errors.statyxInjuries = error.message;
   }
 
-  return {
-    games,
-    injuryRows,
-    scheduleSource,
-    statyxRows,
-    statyxGames,
-    espnGames,
-    errors
-  };
-}
+  const injuryData = buildInjuryData(injuryRows, games);
 
-async function handleData(env) {
-  if (!env.STATYX_API_KEY) {
-    return json({
-      error: "Cloudflare Secret STATYX_API_KEY fehlt.",
-      games: []
-    }, 503);
-  }
-
-  if (!env.NBA_CACHE) {
-    return json({
-      error: "KV-Binding NBA_CACHE fehlt. Bitte wrangler.jsonc und Cloudflare Bindings prüfen.",
-      games: []
-    }, 503);
-  }
-
-  const targetDate = getTargetSlateDate();
-  const core = await loadCoreData(env, targetDate);
-  const games = core.games;
-  const errors = core.errors;
-
-  const injuryData = buildInjuryData(core.injuryRows, games);
   const history = await getHistoricalGames(env, targetDate);
 
   if (history.errors.length) {
@@ -1375,7 +926,6 @@ async function handleData(env) {
   }
 
   const teamForms = {};
-  const eloResult = updateEloRatings(history.games);
 
   for (const game of games) {
     teamForms[game.home] = calculateTeamForm(
@@ -1393,24 +943,12 @@ async function handleData(env) {
       away: teamForms[game.away]
     };
 
-    const prediction = predictGame(
-      game,
-      history.games,
-      eloResult.ratings,
-      injuryData.byTeam
-    );
-
-    game.homeWinProbability = prediction.homeWinProbability;
-    game.awayWinProbability = prediction.awayWinProbability;
-    game.expectedScore = prediction.expectedScore;
-    game.predictionFactors = prediction.factors;
-    game.teamProfiles = prediction.profiles;
-    game.predictionAvailable = true;
-    game.predictionSource = MODEL_VERSION;
-    game.predictionExperimental = true;
-    game.predictionValidationStatus = prediction.validationStatus;
+    game.homeWinProbability = null;
+    game.awayWinProbability = null;
+    game.predictionAvailable = false;
   }
 
+  // Spieler-Boxscores und Durchschnitte abrufen.
   const playerHistory = await getHistoricalPlayerStats(
     env,
     history.games
@@ -1430,6 +968,7 @@ async function handleData(env) {
       game.playerStats.home.length > 0 ||
       game.playerStats.away.length > 0;
 
+    // Historische Durchschnitte sind noch keine Prognosen.
     game.playerProjectionsAvailable = false;
   }
 
@@ -1444,31 +983,9 @@ async function handleData(env) {
     timezone: "Europe/Berlin",
     switchTime: "12:00",
     updatedAt: new Date().toISOString(),
-    model: {
-      name: MODEL_VERSION,
-      status: "EXPERIMENTAL",
-      factors: {
-        teamStrength: 23,
-        recentForm: 18,
-        injuries: 18,
-        homeAdvantage: 10,
-        matchup: 14,
-        schedule: 8,
-        momentum: 9
-      },
-      injuryFactorActive: false,
-      injuryFactorNote: "Neutral behandelt, da historische Verletzungs-Snapshots fehlen.",
-      probabilityScale: PROBABILITY_SCALE,
-      elo: {
-        initial: ELO_START,
-        kFactor: ELO_K,
-        homeAdvantage: HOME_ELO_ADVANTAGE
-      },
-      validation: "Backtesting erforderlich"
-    },
     games,
     injuries: injuryData.injuries,
-    injuryRows: core.injuryRows,
+    injuryRows,
     teamForms,
     playerStatsByTeam: playerHistory.playerStats,
     historicalData: {
@@ -1492,39 +1009,15 @@ async function handleData(env) {
     },
     diagnostics: {
       gamesReceived: games.length,
-      statyxScheduleRows: core.statyxRows.length,
-      statyxGamesForTargetDate: core.statyxGames.length,
-      espnGamesForTargetDate: core.espnGames.length,
-      injuriesReceived: core.injuryRows.length,
+      statyxScheduleRows: statyxRows.length,
+      statyxGamesForTargetDate: statyxGames.length,
+      espnGamesForTargetDate: espnGames.length,
+      injuriesReceived: injuryRows.length,
       historicalErrors: history.errors.length,
       playerBoxscoreErrors: playerHistory.errors.length,
       errors
     },
-    note: "Siegwahrscheinlichkeiten sind experimentell und noch nicht validiert. Spielerwerte sind historische Durchschnitte, keine individuellen Prognosen."
-  });
-}
-
-async function handleBacktest(env) {
-  if (!env.NBA_CACHE) {
-    return json({
-      error: "KV-Binding NBA_CACHE fehlt."
-    }, 503);
-  }
-
-  const targetDate = getTargetSlateDate();
-  const history = await getHistoricalGames(env, targetDate);
-  const report = runBacktest(history.games);
-
-  return json({
-    ...report,
-    historicalData: {
-      gamesFound: history.games.length,
-      lookbackDays: 30,
-      cacheHits: history.cacheHits,
-      cacheMisses: history.cacheMisses,
-      errors: history.errors.length
-    },
-    generatedAt: new Date().toISOString()
+    note: "Teamform und Spieler-Durchschnitte basieren auf abgeschlossenen ESPN-Spielen. Spielerwerte sind historische Statistiken, keine validierten Prognosen. Sieg-Wahrscheinlichkeiten bleiben deaktiviert, bis das Modell validiert wurde."
   });
 }
 
@@ -1543,8 +1036,7 @@ export default {
         nbaCacheConfigured: Boolean(env.NBA_CACHE),
         service: "NBA Predict",
         dataSources: ["Statyx", "ESPN", "Cloudflare KV"],
-        bigBallsData: false,
-        model: MODEL_VERSION
+        bigBallsData: false
       });
     }
 
@@ -1560,21 +1052,6 @@ export default {
           error: error.message,
           games: [],
           source: "Statyx + ESPN + Cloudflare KV"
-        }, 502);
-      }
-    }
-
-    if (url.pathname === "/api/backtest") {
-      if (request.method !== "GET") {
-        return json({ error: "Method not allowed" }, 405);
-      }
-
-      try {
-        return await handleBacktest(env);
-      } catch (error) {
-        return json({
-          error: error.message,
-          model: MODEL_VERSION
         }, 502);
       }
     }
