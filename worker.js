@@ -1,22 +1,21 @@
-
 const STATYX_BASE = "https://api.statyx.io/v1";
 const ESPN_SCOREBOARD = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard";
 const ESPN_SUMMARY = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/summary";
-
+const MODEL_VERSION = "NBA Predict Experimental v1";
+const HOME_ADVANTAGE = 2.2;
+const PROBABILITY_SCALE = 11.5;
 const CORS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, OPTIONS",
   "Access-Control-Allow-Headers": "Content-Type",
   "Cache-Control": "no-store"
 };
-
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), {
     status,
     headers: { ...CORS, "Content-Type": "application/json; charset=utf-8" }
   });
 }
-
 function rows(body) {
   if (Array.isArray(body)) return body;
   for (const key of ["data", "events", "items", "results", "injuries", "games"]) {
@@ -24,7 +23,6 @@ function rows(body) {
   }
   return [];
 }
-
 function aliasCode(value) {
   const aliases = {
     WSH: "WAS", BRK: "BKN", PHO: "PHX",
@@ -33,7 +31,6 @@ function aliasCode(value) {
   const code = String(value || "").toUpperCase();
   return aliases[code] || code;
 }
-
 function germanDateParts(date = new Date()) {
   const parts = new Intl.DateTimeFormat("en-GB", {
     timeZone: "Europe/Berlin",
@@ -43,9 +40,7 @@ function germanDateParts(date = new Date()) {
     hour: "2-digit",
     hourCycle: "h23"
   }).formatToParts(date);
-
   const get = type => parts.find(p => p.type === type)?.value;
-
   return {
     year: get("year"),
     month: get("month"),
@@ -53,56 +48,43 @@ function germanDateParts(date = new Date()) {
     hour: Number(get("hour"))
   };
 }
-
 function addDays(dateString, days) {
   const [year, month, day] = dateString.split("-").map(Number);
   const date = new Date(Date.UTC(year, month - 1, day + days));
   return date.toISOString().slice(0, 10);
 }
-
 function getTargetSlateDate(now = new Date()) {
   const p = germanDateParts(now);
   const today = `${p.year}-${p.month}-${p.day}`;
-
-  // Neue Umschaltung: Ab 09:00 Uhr deutscher Zeit aktueller US-Spieltag.
+  // Ab 09:00 Uhr deutscher Zeit wird der aktuelle US-Spieltag angezeigt.
   return p.hour < 9 ? addDays(today, -1) : today;
 }
-
 function easternDate(value) {
   if (!value) return null;
-
   const text = String(value);
   if (/^\d{4}-\d{2}-\d{2}$/.test(text)) return text;
-
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return null;
-
   const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone: "America/New_York",
     year: "numeric",
     month: "2-digit",
     day: "2-digit"
   }).formatToParts(date);
-
   const get = type => parts.find(p => p.type === type)?.value;
-
   return `${get("year")}-${get("month")}-${get("day")}`;
 }
-
 async function fetchJSON(url, headers = {}) {
   const response = await fetch(url, {
     headers: { Accept: "application/json", ...headers }
   });
-
   const raw = await response.text();
   let body;
-
   try {
     body = raw ? JSON.parse(raw) : {};
   } catch {
     body = { message: raw.slice(0, 400) };
   }
-
   if (!response.ok) {
     throw new Error(
       `HTTP ${response.status}: ${
@@ -110,19 +92,15 @@ async function fetchJSON(url, headers = {}) {
       }`
     );
   }
-
   return body;
 }
-
 async function statyx(path, key) {
   return fetchJSON(`${STATYX_BASE}${path}`, {
     "x-api-key": key
   });
 }
-
 async function cacheGet(env, key) {
   if (!env.NBA_CACHE) return null;
-
   try {
     const value = await env.NBA_CACHE.get(key);
     return value ? JSON.parse(value) : null;
@@ -130,10 +108,8 @@ async function cacheGet(env, key) {
     return null;
   }
 }
-
 async function cachePut(env, key, value, ttl = 2592000) {
   if (!env.NBA_CACHE) return false;
-
   try {
     await env.NBA_CACHE.put(
       key,
@@ -145,16 +121,12 @@ async function cachePut(env, key, value, ttl = 2592000) {
     return false;
   }
 }
-
 function espnGame(event) {
   const comp = event.competitions?.[0];
   const competitors = comp?.competitors || [];
-
   const home = competitors.find(x => x.homeAway === "home");
   const away = competitors.find(x => x.homeAway === "away");
-
   if (!home?.team || !away?.team) return null;
-
   return {
     gameId: String(event.id),
     home: aliasCode(home.team.abbreviation),
@@ -177,7 +149,7 @@ function espnGame(event) {
     homeWinProbability: null,
     awayWinProbability: null,
     predictionAvailable: false,
-    predictionSource: "Noch keine validierte Modellprognose verfügbar",
+    predictionSource: "Noch keine Modellprognose verfügbar",
     out: [],
     watch: [],
     match: [],
@@ -186,46 +158,35 @@ function espnGame(event) {
     playerProjectionsAvailable: false
   };
 }
-
 function statyxGame(g, index) {
   const homeName =
     g.home_team_name || g.home?.name || g.home_team?.name || "";
-
   const awayName =
     g.visitor_team_name || g.away_team_name ||
     g.away?.name || g.away_team?.name || "";
-
   if (!homeName || !awayName) return null;
-
   const homeCode = aliasCode(
     g.home_team_abbr || g.home?.abbreviation ||
     g.home_team?.abbreviation
   );
-
   const awayCode = aliasCode(
     g.visitor_team_abbr || g.away_team_abbr ||
     g.away?.abbreviation || g.away_team?.abbreviation
   );
-
   const start =
     g.start_time || g.game_date || g.date ||
     g.scheduled_at || null;
-
   const period = Number(g.period || 0);
   const hs = g.home_team_score ?? g.home_score ?? null;
   const as = g.visitor_team_score ??
     g.away_team_score ?? g.away_score ?? null;
-
   let status = "Geplant";
-
   if (g.status_text) status = String(g.status_text);
   else if (g.game_status_text) status = String(g.game_status_text);
   else if (g.status && !/^\d{4}-\d\d-\d\dT/.test(String(g.status))) {
     status = String(g.status);
   }
-
   if (period > 0) status = `Live · ${period}. Viertel`;
-
   return {
     gameId: String(g.game_id || g.id || `${awayCode}-${homeCode}-${start || index}`),
     home: homeCode,
@@ -239,7 +200,7 @@ function statyxGame(g, index) {
     homeWinProbability: null,
     awayWinProbability: null,
     predictionAvailable: false,
-    predictionSource: "Noch keine validierte Modellprognose verfügbar",
+    predictionSource: "Noch keine Modellprognose verfügbar",
     out: [],
     watch: [],
     match: [],
@@ -248,44 +209,34 @@ function statyxGame(g, index) {
     playerProjectionsAvailable: false
   };
 }
-
 function normalizeInjuryStatus(value) {
   const status = String(value || "")
     .toUpperCase()
     .replace(/[_-]+/g, " ");
-
   if (/OUT|INACTIVE|INJURED RESERVE/.test(status)) return "OUT";
   if (/DOUBTFUL/.test(status)) return "DOUBTFUL";
   if (/QUESTIONABLE|DAY TO DAY|GTD/.test(status)) return "QUESTIONABLE";
   if (/PROBABLE/.test(status)) return "PROBABLE";
   if (/AVAILABLE|ACTIVE/.test(status)) return "AVAILABLE";
-
   return status || "UNKNOWN";
 }
-
 function buildInjuryData(injuryRows, games) {
   const injuries = {};
   const byTeam = {};
-
   for (const item of injuryRows) {
     const name =
       item.player_name || item.full_name ||
       item.player?.name || item.name;
-
     const code = aliasCode(
       item.team_abbreviation ||
       item.team_abbr ||
       item.team?.abbreviation
     );
-
     const status = normalizeInjuryStatus(
       item.status || item.injury_status
     );
-
     if (!name || !code) continue;
-
     injuries[name] = status;
-
     (byTeam[code] ||= []).push({
       name,
       status,
@@ -294,83 +245,63 @@ function buildInjuryData(injuryRows, games) {
       updatedAt: item.updated_at || null
     });
   }
-
   for (const game of games) {
     const makeTeamOut = code => {
       const entries = byTeam[code] || [];
-
       const out = entries
         .filter(x => x.status === "OUT")
         .map(x => x.name);
-
       const watch = entries
         .filter(x =>
           ["DOUBTFUL", "QUESTIONABLE", "PROBABLE"].includes(x.status)
         )
         .map(x => `${x.name} (${x.status})`);
-
       return [code, out.join(", "), watch.join(", ")];
     };
-
     game.out = [
       makeTeamOut(game.away),
       makeTeamOut(game.home)
     ];
-
     game.injuryDetails = [
       ...(byTeam[game.away] || []),
       ...(byTeam[game.home] || [])
     ];
-
     game.watch = game.injuryDetails
       .filter(x => x.status !== "OUT")
       .map(x =>
         `${x.name}: ${x.status}${x.comment ? ` – ${x.comment}` : ""}`
       );
   }
-
   return { injuries, byTeam };
 }
-
 function scoreboardEvents(body) {
   if (Array.isArray(body?.events)) return body.events;
   return rows(body);
 }
-
 async function getHistoricalScoreboard(env, date) {
   const key = `espn:scoreboard:${date}`;
   const cached = await cacheGet(env, key);
-
   if (cached) {
     return { events: cached, cached: true };
   }
-
   const compactDate = date.replace(/-/g, "");
   const url = `${ESPN_SCOREBOARD}?dates=${compactDate}&limit=100`;
-
   const body = await fetchJSON(url);
   const events = scoreboardEvents(body);
-
   await cachePut(env, key, events, 2592000);
-
   return { events, cached: false };
 }
-
 async function getHistoricalGames(env, targetDate) {
   const allGames = [];
   const errors = [];
   let cacheHits = 0;
   let cacheMisses = 0;
-
   const dates = [];
-
   for (let i = 1; i <= 30; i++) {
     dates.push(addDays(targetDate, -i));
   }
-
   for (let i = 0; i < dates.length; i += 5) {
     const batch = dates.slice(i, i + 5);
-
     const results = await Promise.all(
       batch.map(async date => {
         try {
@@ -384,11 +315,9 @@ async function getHistoricalGames(env, targetDate) {
         }
       })
     );
-
     for (const result of results) {
       for (const event of result.events) {
         const game = espnGame(event);
-
         if (
           game &&
           game.completed &&
@@ -400,13 +329,10 @@ async function getHistoricalGames(env, targetDate) {
       }
     }
   }
-
   const unique = new Map();
-
   for (const game of allGames) {
     unique.set(game.gameId, game);
   }
-
   return {
     games: [...unique.values()],
     cacheHits,
@@ -414,7 +340,6 @@ async function getHistoricalGames(env, targetDate) {
     errors
   };
 }
-
 function calculateTeamForm(teamCode, historicalGames) {
   const teamGames = historicalGames
     .filter(game =>
@@ -423,10 +348,8 @@ function calculateTeamForm(teamCode, historicalGames) {
     .sort((a, b) =>
       new Date(b.gameTimeUTC) - new Date(a.gameTimeUTC)
     );
-
   const last5 = teamGames.slice(0, 5);
   const last10 = teamGames.slice(0, 10);
-
   function summarize(games) {
     if (!games.length) {
       return {
@@ -439,27 +362,21 @@ function calculateTeamForm(teamCode, historicalGames) {
         averagePointDifferential: null
       };
     }
-
     let wins = 0;
     let pointsFor = 0;
     let pointsAgainst = 0;
-
     for (const game of games) {
       const isHome = game.home === teamCode;
       const own = Number(isHome ? game.score.home : game.score.away);
       const opponent = Number(isHome ? game.score.away : game.score.home);
-
       pointsFor += own;
       pointsAgainst += opponent;
-
       if (own > opponent) wins++;
     }
-
     const count = games.length;
     const losses = count - wins;
     const averageFor = pointsFor / count;
     const averageAgainst = pointsAgainst / count;
-
     return {
       games: count,
       wins,
@@ -472,51 +389,41 @@ function calculateTeamForm(teamCode, historicalGames) {
       )
     };
   }
-
   let streak = { type: "NONE", count: 0 };
-
   if (teamGames.length) {
     const first = teamGames[0];
     const isHome = first.home === teamCode;
     const won = Number(isHome ? first.score.home : first.score.away) >
       Number(isHome ? first.score.away : first.score.home);
-
     streak = {
       type: won ? "WIN" : "LOSS",
       count: 0
     };
-
     for (const game of teamGames) {
       const home = game.home === teamCode;
       const teamScore = Number(home ? game.score.home : game.score.away);
       const opponentScore = Number(home ? game.score.away : game.score.home);
       const gameWon = teamScore > opponentScore;
-
       if (gameWon !== won) break;
       streak.count++;
     }
   }
-
   const homeGames = teamGames.filter(g => g.home === teamCode);
   const awayGames = teamGames.filter(g => g.away === teamCode);
-
   function record(games) {
     let wins = 0;
-
     for (const game of games) {
       const home = game.home === teamCode;
       const own = Number(home ? game.score.home : game.score.away);
       const opponent = Number(home ? game.score.away : game.score.home);
       if (own > opponent) wins++;
     }
-
     return {
       games: games.length,
       wins,
       losses: games.length - wins
     };
   }
-
   return {
     team: teamCode,
     last5: summarize(last5),
@@ -529,26 +436,82 @@ function calculateTeamForm(teamCode, historicalGames) {
     source: "ESPN abgeschlossene Spiele"
   };
 }
-
+// ---------------- EXPERIMENTELLES SIEGPROGNOSEN-MODELL ----------------
+function calculateWinProbability(homeForm, awayForm) {
+  // Ohne mindestens fünf abgeschlossene Spiele pro Team
+  // wird bewusst keine Prognose ausgegeben.
+  if (
+    !homeForm ||
+    !awayForm ||
+    homeForm.last5.games < 5 ||
+    awayForm.last5.games < 5 ||
+    homeForm.last10.games < 5 ||
+    awayForm.last10.games < 5
+  ) {
+    return {
+      available: false,
+      reason: "Zu wenige historische Spiele für eine Prognose."
+    };
+  }
+  const homeLast5 = homeForm.last5.averagePointDifferential;
+  const homeLast10 = homeForm.last10.averagePointDifferential;
+  const awayLast5 = awayForm.last5.averagePointDifferential;
+  const awayLast10 = awayForm.last10.averagePointDifferential;
+  const values = [homeLast5, homeLast10, awayLast5, awayLast10];
+  if (values.some(value =>
+    value === null || !Number.isFinite(Number(value))
+  )) {
+    return {
+      available: false,
+      reason: "Historische Punktedifferenzen fehlen."
+    };
+  }
+  // Aktuelle Form: 40 %, längerfristige Form: 60 %.
+  const homeStrength =
+    Number(homeLast5) * 0.4 +
+    Number(homeLast10) * 0.6;
+  const awayStrength =
+    Number(awayLast5) * 0.4 +
+    Number(awayLast10) * 0.6;
+  // Differenz der Teamstärken plus Heimvorteil.
+  const expectedHomeMargin =
+    homeStrength - awayStrength + HOME_ADVANTAGE;
+  // Logistische Umrechnung der erwarteten Punktedifferenz.
+  const rawHomeProbability =
+    1 / (1 + Math.exp(-expectedHomeMargin / PROBABILITY_SCALE));
+  const homeProbability = Math.round(rawHomeProbability * 100);
+  const awayProbability = 100 - homeProbability;
+  return {
+    available: true,
+    homeWinProbability: homeProbability,
+    awayWinProbability: awayProbability,
+    expectedHomeMargin: Number(expectedHomeMargin.toFixed(1)),
+    homeStrength: Number(homeStrength.toFixed(1)),
+    awayStrength: Number(awayStrength.toFixed(1)),
+    homeAdvantage: HOME_ADVANTAGE,
+    sample: {
+      homeLast5Games: homeForm.last5.games,
+      homeLast10Games: homeForm.last10.games,
+      awayLast5Games: awayForm.last5.games,
+      awayLast10Games: awayForm.last10.games
+    },
+    model: MODEL_VERSION,
+    experimental: true
+  };
+}
 // ---------------- PLAYER BOXSCORES ----------------
-
 function parseMinutes(value) {
   if (value === null || value === undefined || value === "") return null;
-
   const text = String(value).trim();
-
   if (/^\d+:\d{1,2}$/.test(text)) {
     const [minutes, seconds] = text.split(":").map(Number);
     return Number((minutes + seconds / 60).toFixed(2));
   }
-
   const number = Number(text);
   return Number.isFinite(number) ? number : null;
 }
-
 function normalizeStatName(value) {
   const name = String(value || "").toUpperCase().trim();
-
   const aliases = {
     PTS: "points",
     POINTS: "points",
@@ -559,40 +522,30 @@ function normalizeStatName(value) {
     MIN: "minutes",
     MINUTES: "minutes"
   };
-
   return aliases[name] || null;
 }
-
 function parseEspnBoxscore(body, game) {
   const result = {
     gameId: game.gameId,
     gameDate: game.slateDate,
     teams: {}
   };
-
   const teamBlocks = body?.boxscore?.players || [];
-
   for (const teamBlock of teamBlocks) {
     const teamCode = aliasCode(
       teamBlock.team?.abbreviation ||
       teamBlock.team?.shortDisplayName
     );
-
     if (!teamCode) continue;
-
     const players = new Map();
     const categories = teamBlock.statistics || [];
-
     for (const category of categories) {
       const names = category.names || category.labels || [];
       const athletes = category.athletes || [];
-
       for (const entry of athletes) {
         const athlete = entry.athlete || {};
         const playerId = String(athlete.id || athlete.displayName || "");
-
         if (!playerId) continue;
-
         const stats = entry.stats || [];
         const player = players.get(playerId) || {
           playerId: athlete.id ? String(athlete.id) : null,
@@ -603,13 +556,10 @@ function parseEspnBoxscore(body, game) {
           assists: null,
           minutes: null
         };
-
         for (let i = 0; i < names.length; i++) {
           const key = normalizeStatName(names[i]);
           if (!key) continue;
-
           const value = stats[i];
-
           if (key === "minutes") {
             player.minutes = parseMinutes(value);
           } else {
@@ -617,11 +567,9 @@ function parseEspnBoxscore(body, game) {
             player[key] = Number.isFinite(number) ? number : null;
           }
         }
-
         players.set(playerId, player);
       }
     }
-
     result.teams[teamCode] = [...players.values()].filter(player =>
       player.points !== null ||
       player.rebounds !== null ||
@@ -629,46 +577,33 @@ function parseEspnBoxscore(body, game) {
       player.minutes !== null
     );
   }
-
   return result;
 }
-
 async function getEspnBoxscore(env, game) {
   const key = `espn:boxscore:${game.gameId}`;
   const cached = await cacheGet(env, key);
-
   if (cached) {
     return { boxscore: cached, cached: true };
   }
-
   const body = await fetchJSON(
     `${ESPN_SUMMARY}?event=${encodeURIComponent(game.gameId)}`
   );
-
   const parsed = parseEspnBoxscore(body, game);
-
   const playerCount = Object.values(parsed.teams)
     .reduce((sum, players) => sum + players.length, 0);
-
   if (!playerCount) {
     throw new Error("ESPN-Antwort enthält keine auslesbaren Spielerstatistiken.");
   }
-
   await cachePut(env, key, parsed, 2592000);
-
   return { boxscore: parsed, cached: false };
 }
-
 function selectGamesForPlayerStats(historicalGames) {
   const selected = new Map();
-
   const teams = new Set();
-
   for (const game of historicalGames) {
     teams.add(game.home);
     teams.add(game.away);
   }
-
   for (const team of teams) {
     const teamGames = historicalGames
       .filter(game => game.home === team || game.away === team)
@@ -676,25 +611,19 @@ function selectGamesForPlayerStats(historicalGames) {
         new Date(b.gameTimeUTC) - new Date(a.gameTimeUTC)
       )
       .slice(0, 10);
-
     for (const game of teamGames) {
       selected.set(game.gameId, game);
     }
   }
-
   return [...selected.values()];
 }
-
 function summarizePlayerStats(boxscores) {
   const byTeam = {};
-
   for (const boxscore of boxscores) {
     for (const [team, players] of Object.entries(boxscore.teams || {})) {
       for (const player of players) {
         if (!player.name) continue;
-
         const key = player.playerId || player.name;
-
         (byTeam[team] ||= {});
         const current = byTeam[team][key] || {
           playerId: player.playerId,
@@ -702,7 +631,6 @@ function summarizePlayerStats(boxscores) {
           team,
           games: []
         };
-
         current.games.push({
           gameId: boxscore.gameId,
           gameDate: boxscore.gameDate,
@@ -711,21 +639,17 @@ function summarizePlayerStats(boxscores) {
           assists: player.assists,
           minutes: player.minutes
         });
-
         byTeam[team][key] = current;
       }
     }
   }
-
   const output = {};
-
   for (const [team, players] of Object.entries(byTeam)) {
     output[team] = Object.values(players).map(player => {
       const games = player.games
         .sort((a, b) =>
           new Date(b.gameDate || 0) - new Date(a.gameDate || 0)
         );
-
       function average(lastGames, stat) {
         const values = lastGames
           .map(game => game[stat])
@@ -735,18 +659,14 @@ function summarizePlayerStats(boxscores) {
             Number.isFinite(Number(value))
           )
           .map(Number);
-
         if (!values.length) return null;
-
         return Number(
           (values.reduce((sum, value) => sum + value, 0) / values.length)
             .toFixed(1)
         );
       }
-
       const last5 = games.slice(0, 5);
       const last10 = games.slice(0, 10);
-
       return {
         playerId: player.playerId,
         name: player.name,
@@ -772,30 +692,22 @@ function summarizePlayerStats(boxscores) {
       (b.last10.minutes || 0) - (a.last10.minutes || 0)
     );
   }
-
   return output;
 }
-
 async function getHistoricalPlayerStats(env, historicalGames) {
   const selectedGames = selectGamesForPlayerStats(historicalGames);
   const boxscores = [];
   const errors = [];
-
   let cacheHits = 0;
   let cacheMisses = 0;
-
-  // Kleine Batches, damit ESPN nicht mit zu vielen Anfragen belastet wird.
   for (let i = 0; i < selectedGames.length; i += 5) {
     const batch = selectedGames.slice(i, i + 5);
-
     const results = await Promise.all(
       batch.map(async game => {
         try {
           const result = await getEspnBoxscore(env, game);
-
           if (result.cached) cacheHits++;
           else cacheMisses++;
-
           return result.boxscore;
         } catch (error) {
           errors.push({
@@ -803,17 +715,14 @@ async function getHistoricalPlayerStats(env, historicalGames) {
             date: game.slateDate,
             message: error.message
           });
-
           return null;
         }
       })
     );
-
     for (const result of results) {
       if (result) boxscores.push(result);
     }
   }
-
   return {
     boxscores,
     playerStats: summarizePlayerStats(boxscores),
@@ -824,9 +733,7 @@ async function getHistoricalPlayerStats(env, historicalGames) {
     errors
   };
 }
-
 // ---------------- MAIN DATA ----------------
-
 async function handleData(env) {
   if (!env.STATYX_API_KEY) {
     return json({
@@ -834,47 +741,37 @@ async function handleData(env) {
       games: []
     }, 503);
   }
-
   if (!env.NBA_CACHE) {
     return json({
       error: "KV-Binding NBA_CACHE fehlt. Bitte wrangler.jsonc und Cloudflare Bindings prüfen.",
       games: []
     }, 503);
   }
-
   const errors = {};
   const targetDate = getTargetSlateDate();
-
   let statyxRows = [];
   let statyxGames = [];
   let espnGames = [];
   let scheduleSource = "";
-
   try {
     const schedule = await statyx(
       `/nba/schedule?date=${targetDate}&limit=100`,
       env.STATYX_API_KEY
     );
-
     statyxRows = rows(schedule);
-
     statyxGames = statyxRows
       .map(statyxGame)
       .filter(Boolean)
       .filter(game => game.slateDate === targetDate);
-
     if (statyxGames.length) scheduleSource = "Statyx";
   } catch (error) {
     errors.statyxSchedule = error.message;
   }
-
   try {
     const espnDate = targetDate.replace(/-/g, "");
-
     const scoreboard = await fetchJSON(
       `${ESPN_SCOREBOARD}?dates=${espnDate}&limit=100`
     );
-
     espnGames = scoreboardEvents(scoreboard)
       .map(espnGame)
       .filter(Boolean)
@@ -882,9 +779,7 @@ async function handleData(env) {
   } catch (error) {
     errors.espnScoreboard = error.message;
   }
-
   let games = statyxGames;
-
   if (!games.length && espnGames.length) {
     games = espnGames;
     scheduleSource = "ESPN-Fallback";
@@ -892,92 +787,83 @@ async function handleData(env) {
     const byTeams = new Map(
       espnGames.map(g => [`${g.away}|${g.home}`, g])
     );
-
     for (const game of games) {
       const live = byTeams.get(`${game.away}|${game.home}`);
       if (!live) continue;
-
       if (live.score.home !== null) game.score.home = live.score.home;
       if (live.score.away !== null) game.score.away = live.score.away;
       if (live.gameStatusText) game.gameStatusText = live.gameStatusText;
-
       game.homeTeamId = live.homeTeamId;
       game.awayTeamId = live.awayTeamId;
     }
   }
-
   let injuryRows = [];
-
   try {
     const injuryBody = await statyx(
       "/nba/injuries",
       env.STATYX_API_KEY
     );
-
     injuryRows = rows(injuryBody);
   } catch (error) {
     errors.statyxInjuries = error.message;
   }
-
   const injuryData = buildInjuryData(injuryRows, games);
-
   const history = await getHistoricalGames(env, targetDate);
-
   if (history.errors.length) {
     errors.historicalScoreboards = history.errors;
   }
-
   const teamForms = {};
-
   for (const game of games) {
     teamForms[game.home] = calculateTeamForm(
       game.home,
       history.games
     );
-
     teamForms[game.away] = calculateTeamForm(
       game.away,
       history.games
     );
-
     game.teamForm = {
       home: teamForms[game.home],
       away: teamForms[game.away]
     };
-
-    game.homeWinProbability = null;
-    game.awayWinProbability = null;
-    game.predictionAvailable = false;
+    const prediction = calculateWinProbability(
+      teamForms[game.home],
+      teamForms[game.away]
+    );
+    game.predictionAvailable = prediction.available;
+    if (prediction.available) {
+      game.homeWinProbability = prediction.homeWinProbability;
+      game.awayWinProbability = prediction.awayWinProbability;
+      game.predictionSource = MODEL_VERSION;
+      game.prediction = prediction;
+    } else {
+      game.homeWinProbability = null;
+      game.awayWinProbability = null;
+      game.predictionSource = prediction.reason;
+      game.prediction = prediction;
+    }
   }
-
-  // Spieler-Boxscores und Durchschnitte abrufen.
   const playerHistory = await getHistoricalPlayerStats(
     env,
     history.games
   );
-
   if (playerHistory.errors.length) {
     errors.playerBoxscores = playerHistory.errors;
   }
-
   for (const game of games) {
     game.playerStats = {
       home: playerHistory.playerStats[game.home] || [],
       away: playerHistory.playerStats[game.away] || []
     };
-
     game.playerStatsAvailable =
       game.playerStats.home.length > 0 ||
       game.playerStats.away.length > 0;
-
-    // Historische Durchschnitte sind noch keine Prognosen.
+    // Historische Durchschnitte sind noch keine Spielerprognosen.
     game.playerProjectionsAvailable = false;
   }
-
   games.sort((a, b) =>
     new Date(a.gameTimeUTC || 0) - new Date(b.gameTimeUTC || 0)
   );
-
   return json({
     source: "Statyx + ESPN + Cloudflare KV",
     scheduleSource,
@@ -990,6 +876,18 @@ async function handleData(env) {
     injuryRows,
     teamForms,
     playerStatsByTeam: playerHistory.playerStats,
+    model: {
+      name: MODEL_VERSION,
+      experimental: true,
+      factors: {
+        last5Weight: 0.4,
+        last10Weight: 0.6,
+        homeAdvantagePoints: HOME_ADVANTAGE,
+        probabilityScale: PROBABILITY_SCALE
+      },
+      injuriesIncluded: false,
+      validated: false
+    },
     historicalData: {
       source: "ESPN Scoreboard",
       lookbackDays: 30,
@@ -1019,18 +917,15 @@ async function handleData(env) {
       playerBoxscoreErrors: playerHistory.errors.length,
       errors
     },
-    note: "Teamform und Spieler-Durchschnitte basieren auf abgeschlossenen ESPN-Spielen. Spielerwerte sind historische Statistiken, keine validierten Prognosen. Sieg-Wahrscheinlichkeiten bleiben deaktiviert, bis das Modell validiert wurde."
+    note: "Siegwahrscheinlichkeiten stammen aus einem experimentellen Modell auf Basis der letzten 5 und 10 Spiele sowie eines Heimvorteils. Verletzungen sind noch nicht in die Berechnung integriert. Das Modell ist noch nicht durch Backtesting validiert. Spielerwerte sind historische Statistiken und keine validierten Spielerprognosen."
   });
 }
-
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-
     if (request.method === "OPTIONS") {
       return new Response(null, { headers: CORS });
     }
-
     if (url.pathname === "/api/health") {
       return json({
         ok: true,
@@ -1041,8 +936,6 @@ export default {
         bigBallsData: false
       });
     }
-
-    // Unterstützt aktuelle API-Route und alte Netlify-Route.
     if (
       url.pathname === "/api/nba-data" ||
       url.pathname === "/.netlify/functions/nba-data"
@@ -1050,7 +943,6 @@ export default {
       if (request.method !== "GET") {
         return json({ error: "Method not allowed" }, 405);
       }
-
       try {
         return await handleData(env);
       } catch (error) {
@@ -1061,7 +953,6 @@ export default {
         }, 502);
       }
     }
-
     if (url.pathname === "/api/statyx-test") {
       if (!env.STATYX_API_KEY) {
         return json({
@@ -1069,7 +960,6 @@ export default {
           error: "Cloudflare Secret STATYX_API_KEY fehlt."
         }, 503);
       }
-
       const checks = await Promise.all([
         ["schedule", "/nba/schedule?limit=5"],
         ["players", "/nba/players?limit=5"],
@@ -1090,9 +980,7 @@ export default {
           }];
         }
       }));
-
       let espn = { ok: false };
-
       try {
         const body = await fetchJSON(ESPN_SCOREBOARD);
         espn = {
@@ -1105,14 +993,12 @@ export default {
           error: error.message
         };
       }
-
       return json({
         ok: checks.every(([, value]) => value.ok) && espn.ok,
         statyx: Object.fromEntries(checks),
         espn
       });
     }
-
     return env.ASSETS.fetch(request);
   }
 };
