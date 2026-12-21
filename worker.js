@@ -1040,7 +1040,11 @@ export default {
       });
     }
 
-    if (url.pathname === "/api/nba-data") {
+    // Unterstützt sowohl die aktuelle API-Route als auch die alte Netlify-Route.
+    if (
+      url.pathname === "/api/nba-data" ||
+      url.pathname === "/.netlify/functions/nba-data"
+    ) {
       if (request.method !== "GET") {
         return json({ error: "Method not allowed" }, 405);
       }
