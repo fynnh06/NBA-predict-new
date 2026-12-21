@@ -1,4 +1,4 @@
-const API = "https://api.bigballsdata.com";
+const STATYX_BASE = "https://api.statyx.io/v1";
 const CORS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, OPTIONS",
@@ -7,149 +7,95 @@ const CORS = {
 };
 
 function json(data, status = 200) {
-  return new Response(JSON.stringify(data), {
+  return new Response(JSON.stringify(data, null, 2), {
     status,
     headers: { ...CORS, "Content-Type": "application/json; charset=utf-8" }
   });
 }
 
-function rowsFrom(value, depth = 0) {
-  if (Array.isArray(value)) return value;
-  if (!value || typeof value !== "object" || depth > 4) return [];
-  for (const key of ["data", "matches", "games", "results", "items", "injuries"]) {
-    if (Array.isArray(value[key])) return value[key];
-  }
-  for (const key of ["data", "result", "response"]) {
-    if (value[key] && typeof value[key] === "object") {
-      const found = rowsFrom(value[key], depth + 1);
-      if (found.length) return found;
-    }
-  }
+function getRows(body) {
+  if (Array.isArray(body)) return body;
+  if (Array.isArray(body?.data)) return body.data;
   return [];
 }
 
-const TEAM_CODES = {
-  "ATLANTA HAWKS":"ATL", "BOSTON CELTICS":"BOS", "BROOKLYN NETS":"BKN",
-  "CHARLOTTE HORNETS":"CHA", "CHICAGO BULLS":"CHI", "CLEVELAND CAVALIERS":"CLE",
-  "DALLAS MAVERICKS":"DAL", "DENVER NUGGETS":"DEN", "DETROIT PISTONS":"DET",
-  "GOLDEN STATE WARRIORS":"GSW", "HOUSTON ROCKETS":"HOU", "INDIANA PACERS":"IND",
-  "LOS ANGELES CLIPPERS":"LAC", "LOS ANGELES LAKERS":"LAL", "MEMPHIS GRIZZLIES":"MEM",
-  "MIAMI HEAT":"MIA", "MILWAUKEE BUCKS":"MIL", "MINNESOTA TIMBERWOLVES":"MIN",
-  "NEW ORLEANS PELICANS":"NOP", "NEW YORK KNICKS":"NYK", "OKLAHOMA CITY THUNDER":"OKC",
-  "ORLANDO MAGIC":"ORL", "PHILADELPHIA 76ERS":"PHI", "PHOENIX SUNS":"PHX",
-  "PORTLAND TRAIL BLAZERS":"POR", "SACRAMENTO KINGS":"SAC", "SAN ANTONIO SPURS":"SAS",
-  "TORONTO RAPTORS":"TOR", "UTAH JAZZ":"UTA", "WASHINGTON WIZARDS":"WAS"
-};
+async function statyxFetch(path, key) {
+  const response = await fetch(`${STATYX_BASE}${path}`, {
+    headers: { "Accept": "application/json", "x-api-key": key }
+  });
+  const raw = await response.text();
+  let body;
+  try { body = raw ? JSON.parse(raw) : {}; }
+  catch { body = { message: raw.slice(0, 500) }; }
+  return { ok: response.ok, status: response.status, body };
+}
 
-function teamObject(game, side) {
-  const cap = side[0].toUpperCase() + side.slice(1);
-  return game[`${side}_team`] || game[side] || game.teams?.[side] || game[`${side}Team`] || {};
+async function runStatyxTest(env) {
+  if (!env.STATYX_API_KEY) {
+    return json({ ok: false, error: "Cloudflare Secret STATYX_API_KEY fehlt." }, 503);
+  }
+
+  // Four read-only requests, well below the documented 30 requests/minute free limit.
+  const endpoints = [
+    ["schedule", "/nba/schedule?limit=20"],
+    ["players", "/nba/players?limit=5"],
+    ["injuries", "/nba/injuries"],
+    ["standings", "/nba/standings"]
+  ];
+  const results = await Promise.all(endpoints.map(async ([name, path]) => {
+    try {
+      const result = await statyxFetch(path, env.STATYX_API_KEY);
+      return [name, {
+        ok: result.ok,
+        status: result.status,
+        rowCount: getRows(result.body).length,
+        topLevelKeys: Object.keys(result.body || {}).slice(0, 15),
+        sample: getRows(result.body).slice(0, 2),
+        error: result.body?.error || result.body?.message || null
+      }];
+    } catch (error) {
+      return [name, { ok: false, status: null, rowCount: 0, error: String(error.message || error) }];
+    }
+  }));
+
+  const checks = Object.fromEntries(results);
+  const allOk = Object.values(checks).every(item => item.ok);
+  return json({
+    source: "Statyx",
+    ok: allOk,
+    checkedAt: new Date().toISOString(),
+    note: "Diagnosetest: Es werden nur Status, Feldnamen und maximal zwei Beispieldatensätze pro Endpunkt angezeigt. Der API-Key wird niemals ausgegeben.",
+    endpoints: checks
+  }, 200);
 }
-function teamName(team) {
-  if (typeof team === "string") return team;
-  return team?.full_name || team?.display_name || team?.name || team?.short_name || team?.nickname || "";
-}
-function teamCode(team) {
-  if (typeof team === "string") return TEAM_CODES[team.toUpperCase()] || "";
-  const explicit = team?.abbreviation || team?.abbr || team?.code || team?.short_code || team?.short_name;
-  if (explicit && String(explicit).length <= 4) return String(explicit).toUpperCase();
-  const name = teamName(team).toUpperCase().replace(/\s+/g, " ").trim();
-  return TEAM_CODES[name] || "";
-}
-function firstValue(...values) {
-  return values.find(value => value !== undefined && value !== null && value !== "");
-}
-function normalizeGame(game) {
-  const home = teamObject(game, "home");
-  const away = teamObject(game, "away");
-  const homeCode = teamCode(home);
-  const awayCode = teamCode(away);
-  const score = game.score || game.scores || {};
-  const statusValue = game.status;
-  const status = typeof statusValue === "string"
-    ? statusValue
-    : firstValue(statusValue?.long, statusValue?.name, statusValue?.short, game.status_text, game.game_status_text, "Status nicht angegeben");
-  const kickoff = firstValue(game.kickoff_utc, game.start_time, game.startTime, game.scheduled_at, game.date, game.game_date, null);
-  const id = firstValue(game.match_id, game.game_id, game.id, game.event_id, null);
+
+function normalizeGame(game, index) {
+  const home = game.home_team || game.home || {};
+  const away = game.away_team || game.away || {};
+  const homeName = typeof home === "string" ? home : (home.name || home.full_name || home.display_name || "");
+  const awayName = typeof away === "string" ? away : (away.name || away.full_name || away.display_name || "");
+  const homeCode = typeof home === "object" ? (home.abbreviation || home.abbr || "") : "";
+  const awayCode = typeof away === "object" ? (away.abbreviation || away.abbr || "") : "";
+  if (!homeName || !awayName) return null;
+  const scores = game.score || game.scores || {};
   return {
-    gameId: id ? String(id) : `${awayCode}-${homeCode}-${kickoff || "unknown"}`,
-    away: awayCode,
-    awayName: teamName(away) || awayCode,
+    gameId: String(game.game_id || game.id || game.event_id || index),
     home: homeCode,
-    homeName: teamName(home) || homeCode,
-    gameTimeUTC: kickoff,
-    gameStatusText: String(status),
+    away: awayCode,
+    homeName,
+    awayName,
+    gameTimeUTC: game.date || game.start_time || game.scheduled_at || null,
+    gameStatusText: String(game.status || game.game_status || "Status nicht angegeben"),
     score: {
-      away: firstValue(score.away, score.away_score, game.away_score, game.away_points, null),
-      home: firstValue(score.home, score.home_score, game.home_score, game.home_points, null)
+      home: scores.home ?? game.home_score ?? null,
+      away: scores.away ?? game.away_score ?? null
     },
-    awayWinProbability: null,
     homeWinProbability: null,
+    awayWinProbability: null,
     predictionAvailable: false,
     predictionSource: "Noch keine belastbare Modellprognose verfügbar",
     out: [], watch: [], match: [], players: [], playerProjectionsAvailable: false
   };
-}
-
-async function apiFetch(path, key) {
-  const response = await fetch(`${API}${path}`, {
-    method: "GET",
-    headers: { "Accept": "application/json", "Authorization": `Bearer ${key}` }
-  });
-  const text = await response.text();
-  let body;
-  try { body = text ? JSON.parse(text) : {}; }
-  catch { body = { message: text.slice(0, 300) }; }
-  if (!response.ok) {
-    const detail = body?.error?.message || body?.message || body?.detail || `HTTP ${response.status}`;
-    const error = new Error(String(detail));
-    error.status = response.status;
-    throw error;
-  }
-  return body;
-}
-
-async function handleData(env) {
-  if (!env.BIGBALLSDATA_API_KEY) {
-    return json({ error: "Cloudflare Secret BIGBALLSDATA_API_KEY fehlt.", games: [] }, 503);
-  }
-  try {
-    const [scheduleResult, injuryResult] = await Promise.all([
-      apiFetch("/v1/matches?sport=basketball&league=nba", env.BIGBALLSDATA_API_KEY),
-      apiFetch("/v1/injuries?sport=basketball", env.BIGBALLSDATA_API_KEY).catch(error => ({ _error: error.message }))
-    ]);
-    const rawGames = rowsFrom(scheduleResult);
-    const games = rawGames.map(normalizeGame).filter(game => game.away && game.home);
-    const injuryRows = rowsFrom(injuryResult);
-    const scheduleMeta = scheduleResult?.meta || scheduleResult?.pagination || null;
-
-    return json({
-      source: "BigBallsData",
-      updatedAt: new Date().toISOString(),
-      games,
-      injuries: injuryRows,
-      injuryReportLoaded: !injuryResult?._error,
-      injuryError: injuryResult?._error || null,
-      diagnostics: {
-        scheduleRowsReceived: rawGames.length,
-        gamesNormalized: games.length,
-        scheduleMeta,
-        scheduleTopLevelKeys: Object.keys(scheduleResult || {}).slice(0, 20)
-      },
-      model: "NBA Predict – statistische Prognosen werden erst nach Verfügbarkeit der benötigten Quelldaten angezeigt",
-      note: games.length
-        ? "Spielplan von BigBallsData geladen. Nicht gelieferte Werte bleiben leer."
-        : "BigBallsData hat geantwortet, aber es konnten keine Spiele mit eindeutig erkannten Heim- und Auswärtsteams normalisiert werden. Diagnoseinformationen sind enthalten."
-    });
-  } catch (error) {
-    return json({
-      error: `BigBallsData-Abfrage fehlgeschlagen: ${error.message}`,
-      upstreamStatus: error.status || null,
-      games: [],
-      source: "BigBallsData",
-      hint: "Prüfe, ob das Secret BIGBALLSDATA_API_KEY gespeichert ist und der Key den Scope read:matches besitzt."
-    }, 502);
-  }
 }
 
 export default {
@@ -157,11 +103,19 @@ export default {
     const url = new URL(request.url);
     if (request.method === "OPTIONS") return new Response(null, { headers: CORS });
     if (url.pathname === "/api/health") {
-      return json({ ok: true, keyConfigured: Boolean(env.BIGBALLSDATA_API_KEY), service: "NBA Predict", dataSource: "BigBallsData" });
+      return json({ ok: true, statyxKeyConfigured: Boolean(env.STATYX_API_KEY), service: "NBA Predict", dataSource: "Statyx" });
+    }
+    if (url.pathname === "/api/statyx-test") {
+      if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
+      return runStatyxTest(env);
     }
     if (url.pathname === "/api/nba-data") {
-      if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
-      return handleData(env);
+      if (!env.STATYX_API_KEY) return json({ error: "Cloudflare Secret STATYX_API_KEY fehlt.", games: [] }, 503);
+      const result = await statyxFetch("/nba/schedule?limit=100", env.STATYX_API_KEY);
+      if (!result.ok) return json({ error: "Statyx schedule request failed", upstreamStatus: result.status, details: result.body?.error || result.body?.message || null, games: [], source: "Statyx" }, 502);
+      const rows = getRows(result.body);
+      const games = rows.map(normalizeGame).filter(Boolean);
+      return json({ source: "Statyx", updatedAt: new Date().toISOString(), games, injuries: [], diagnostics: { scheduleRowsReceived: rows.length, gamesNormalized: games.length, scheduleTopLevelKeys: Object.keys(result.body || {}) }, note: "Spielplan geladen. Nicht verfügbare Prognosewerte bleiben leer." });
     }
     return env.ASSETS.fetch(request);
   }
