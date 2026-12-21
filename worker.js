@@ -1,5 +1,4 @@
 const API = "https://api.bigballsdata.com";
-const HEADERS = { "Accept": "application/json" };
 const CORS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, OPTIONS",
@@ -13,84 +12,152 @@ function json(data, status = 200) {
     headers: { ...CORS, "Content-Type": "application/json; charset=utf-8" }
   });
 }
-function arr(payload) {
-  if (Array.isArray(payload)) return payload;
-  if (Array.isArray(payload?.data)) return payload.data;
-  if (Array.isArray(payload?.matches)) return payload.matches;
-  if (Array.isArray(payload?.games)) return payload.games;
+
+function rowsFrom(value, depth = 0) {
+  if (Array.isArray(value)) return value;
+  if (!value || typeof value !== "object" || depth > 4) return [];
+  for (const key of ["data", "matches", "games", "results", "items", "injuries"]) {
+    if (Array.isArray(value[key])) return value[key];
+  }
+  for (const key of ["data", "result", "response"]) {
+    if (value[key] && typeof value[key] === "object") {
+      const found = rowsFrom(value[key], depth + 1);
+      if (found.length) return found;
+    }
+  }
   return [];
 }
-function teamCode(team) {
-  return String(team?.abbreviation || team?.code || team?.short_name || team?.name || "").toUpperCase();
+
+const TEAM_CODES = {
+  "ATLANTA HAWKS":"ATL", "BOSTON CELTICS":"BOS", "BROOKLYN NETS":"BKN",
+  "CHARLOTTE HORNETS":"CHA", "CHICAGO BULLS":"CHI", "CLEVELAND CAVALIERS":"CLE",
+  "DALLAS MAVERICKS":"DAL", "DENVER NUGGETS":"DEN", "DETROIT PISTONS":"DET",
+  "GOLDEN STATE WARRIORS":"GSW", "HOUSTON ROCKETS":"HOU", "INDIANA PACERS":"IND",
+  "LOS ANGELES CLIPPERS":"LAC", "LOS ANGELES LAKERS":"LAL", "MEMPHIS GRIZZLIES":"MEM",
+  "MIAMI HEAT":"MIA", "MILWAUKEE BUCKS":"MIL", "MINNESOTA TIMBERWOLVES":"MIN",
+  "NEW ORLEANS PELICANS":"NOP", "NEW YORK KNICKS":"NYK", "OKLAHOMA CITY THUNDER":"OKC",
+  "ORLANDO MAGIC":"ORL", "PHILADELPHIA 76ERS":"PHI", "PHOENIX SUNS":"PHX",
+  "PORTLAND TRAIL BLAZERS":"POR", "SACRAMENTO KINGS":"SAC", "SAN ANTONIO SPURS":"SAS",
+  "TORONTO RAPTORS":"TOR", "UTAH JAZZ":"UTA", "WASHINGTON WIZARDS":"WAS"
+};
+
+function teamObject(game, side) {
+  const cap = side[0].toUpperCase() + side.slice(1);
+  return game[`${side}_team`] || game[side] || game.teams?.[side] || game[`${side}Team`] || {};
 }
 function teamName(team) {
-  return team?.full_name || team?.display_name || team?.name || team?.short_name || "Unbekannt";
+  if (typeof team === "string") return team;
+  return team?.full_name || team?.display_name || team?.name || team?.short_name || team?.nickname || "";
 }
-function normalizeGame(g) {
-  const home = g.home_team || g.home || g.teams?.home || {};
-  const away = g.away_team || g.away || g.teams?.away || {};
-  const score = g.score || {};
-  const status = g.status || g.game_status || {};
-  const statusText = typeof status === "string" ? status : (status.long || status.name || status.short || g.status_text || "");
-  const date = g.start_time || g.startTime || g.date || g.game_date || g.scheduled_at || "";
+function teamCode(team) {
+  if (typeof team === "string") return TEAM_CODES[team.toUpperCase()] || "";
+  const explicit = team?.abbreviation || team?.abbr || team?.code || team?.short_code || team?.short_name;
+  if (explicit && String(explicit).length <= 4) return String(explicit).toUpperCase();
+  const name = teamName(team).toUpperCase().replace(/\s+/g, " ").trim();
+  return TEAM_CODES[name] || "";
+}
+function firstValue(...values) {
+  return values.find(value => value !== undefined && value !== null && value !== "");
+}
+function normalizeGame(game) {
+  const home = teamObject(game, "home");
+  const away = teamObject(game, "away");
+  const homeCode = teamCode(home);
+  const awayCode = teamCode(away);
+  const score = game.score || game.scores || {};
+  const statusValue = game.status;
+  const status = typeof statusValue === "string"
+    ? statusValue
+    : firstValue(statusValue?.long, statusValue?.name, statusValue?.short, game.status_text, game.game_status_text, "Status nicht angegeben");
+  const kickoff = firstValue(game.kickoff_utc, game.start_time, game.startTime, game.scheduled_at, game.date, game.game_date, null);
+  const id = firstValue(game.match_id, game.game_id, game.id, game.event_id, null);
   return {
-    gameId: String(g.game_id || g.id || g.match_id || `${teamCode(away)}-${teamCode(home)}-${date}`),
-    away: teamCode(away), awayName: teamName(away),
-    home: teamCode(home), homeName: teamName(home),
-    gameTimeUTC: date,
-    gameStatusText: String(statusText || "Status nicht angegeben"),
+    gameId: id ? String(id) : `${awayCode}-${homeCode}-${kickoff || "unknown"}`,
+    away: awayCode,
+    awayName: teamName(away) || awayCode,
+    home: homeCode,
+    homeName: teamName(home) || homeCode,
+    gameTimeUTC: kickoff,
+    gameStatusText: String(status),
     score: {
-      away: score.away ?? g.away_score ?? g.away_points ?? null,
-      home: score.home ?? g.home_score ?? g.home_points ?? null
+      away: firstValue(score.away, score.away_score, game.away_score, game.away_points, null),
+      home: firstValue(score.home, score.home_score, game.home_score, game.home_points, null)
     },
     awayWinProbability: null,
     homeWinProbability: null,
     predictionAvailable: false,
-    predictionSource: "Noch keine Modellprognose – Quelldaten werden geprüft",
+    predictionSource: "Noch keine belastbare Modellprognose verfügbar",
     out: [], watch: [], match: [], players: [], playerProjectionsAvailable: false
   };
 }
+
 async function apiFetch(path, key) {
   const response = await fetch(`${API}${path}`, {
-    headers: { ...HEADERS, Authorization: `Bearer ${key}` }
+    method: "GET",
+    headers: { "Accept": "application/json", "Authorization": `Bearer ${key}` }
   });
-  const body = await response.text();
-  let parsed;
-  try { parsed = JSON.parse(body); } catch { parsed = { raw: body.slice(0, 500) }; }
+  const text = await response.text();
+  let body;
+  try { body = text ? JSON.parse(text) : {}; }
+  catch { body = { message: text.slice(0, 300) }; }
   if (!response.ok) {
-    const message = parsed?.error?.message || parsed?.message || `BigBallsData HTTP ${response.status}`;
-    throw new Error(message);
+    const detail = body?.error?.message || body?.message || body?.detail || `HTTP ${response.status}`;
+    const error = new Error(String(detail));
+    error.status = response.status;
+    throw error;
   }
-  return parsed;
+  return body;
 }
+
 async function handleData(env) {
   if (!env.BIGBALLSDATA_API_KEY) {
     return json({ error: "Cloudflare Secret BIGBALLSDATA_API_KEY fehlt.", games: [] }, 503);
   }
   try {
-    const [schedule, injuryResult] = await Promise.all([
+    const [scheduleResult, injuryResult] = await Promise.all([
       apiFetch("/v1/matches?sport=basketball&league=nba", env.BIGBALLSDATA_API_KEY),
-      apiFetch("/v1/injuries?sport=basketball", env.BIGBALLSDATA_API_KEY).catch(() => null)
+      apiFetch("/v1/injuries?sport=basketball", env.BIGBALLSDATA_API_KEY).catch(error => ({ _error: error.message }))
     ]);
-    const games = arr(schedule).map(normalizeGame).filter(g => g.away && g.home);
-    const injuryRows = arr(injuryResult);
+    const rawGames = rowsFrom(scheduleResult);
+    const games = rawGames.map(normalizeGame).filter(game => game.away && game.home);
+    const injuryRows = rowsFrom(injuryResult);
+    const scheduleMeta = scheduleResult?.meta || scheduleResult?.pagination || null;
+
     return json({
-      updatedAt: new Date().toISOString(), games,
+      source: "BigBallsData",
+      updatedAt: new Date().toISOString(),
+      games,
       injuries: injuryRows,
-      injuryReportLoaded: Boolean(injuryResult),
-      model: "NBA Predict – Modellprognosen werden erst nach Prüfung der tatsächlichen API-Felder aktiviert",
-      note: "Spielplan und Verletzungsdaten stammen von BigBallsData. Fehlende Werte werden nicht geschätzt."
+      injuryReportLoaded: !injuryResult?._error,
+      injuryError: injuryResult?._error || null,
+      diagnostics: {
+        scheduleRowsReceived: rawGames.length,
+        gamesNormalized: games.length,
+        scheduleMeta,
+        scheduleTopLevelKeys: Object.keys(scheduleResult || {}).slice(0, 20)
+      },
+      model: "NBA Predict – statistische Prognosen werden erst nach Verfügbarkeit der benötigten Quelldaten angezeigt",
+      note: games.length
+        ? "Spielplan von BigBallsData geladen. Nicht gelieferte Werte bleiben leer."
+        : "BigBallsData hat geantwortet, aber es konnten keine Spiele mit eindeutig erkannten Heim- und Auswärtsteams normalisiert werden. Diagnoseinformationen sind enthalten."
     });
   } catch (error) {
-    return json({ error: error.message, games: [], source: "BigBallsData", hint: "Prüfe API-Key, Key-Scopes und BigBallsData-Verfügbarkeit. Es werden keine Beispieldaten angezeigt." }, 502);
+    return json({
+      error: `BigBallsData-Abfrage fehlgeschlagen: ${error.message}`,
+      upstreamStatus: error.status || null,
+      games: [],
+      source: "BigBallsData",
+      hint: "Prüfe, ob das Secret BIGBALLSDATA_API_KEY gespeichert ist und der Key den Scope read:matches besitzt."
+    }, 502);
   }
 }
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (request.method === "OPTIONS") return new Response(null, { headers: CORS });
     if (url.pathname === "/api/health") {
-      return json({ ok: true, keyConfigured: Boolean(env.BIGBALLSDATA_API_KEY), service: "NBA Predict" });
+      return json({ ok: true, keyConfigured: Boolean(env.BIGBALLSDATA_API_KEY), service: "NBA Predict", dataSource: "BigBallsData" });
     }
     if (url.pathname === "/api/nba-data") {
       if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
