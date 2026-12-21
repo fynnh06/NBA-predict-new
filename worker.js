@@ -63,7 +63,9 @@ function addDays(dateString, days) {
 function getTargetSlateDate(now = new Date()) {
   const p = germanDateParts(now);
   const today = `${p.year}-${p.month}-${p.day}`;
-  return p.hour < 12 ? addDays(today, -1) : today;
+
+  // Neue Umschaltung: Ab 09:00 Uhr deutscher Zeit aktueller US-Spieltag.
+  return p.hour < 9 ? addDays(today, -1) : today;
 }
 
 function easternDate(value) {
@@ -981,7 +983,7 @@ async function handleData(env) {
     scheduleSource,
     targetSlateDate: targetDate,
     timezone: "Europe/Berlin",
-    switchTime: "12:00",
+    switchTime: "09:00",
     updatedAt: new Date().toISOString(),
     games,
     injuries: injuryData.injuries,
@@ -1040,7 +1042,7 @@ export default {
       });
     }
 
-    // Unterstützt sowohl die aktuelle API-Route als auch die alte Netlify-Route.
+    // Unterstützt aktuelle API-Route und alte Netlify-Route.
     if (
       url.pathname === "/api/nba-data" ||
       url.pathname === "/.netlify/functions/nba-data"
