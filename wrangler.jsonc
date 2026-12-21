@@ -1,3 +1,4 @@
+
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "nba-predict-new",
@@ -8,5 +9,11 @@
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
     "run_worker_first": ["/api", "/api/*"]
-  }
+  },
+  "kv_namespaces": [
+    {
+      "binding": "NBA_CACHE",
+      "id": "7d98b3ad26374cef9121890a084f41aa"
+    }
+  ]
 }
