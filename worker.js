@@ -1,7 +1,6 @@
 
 const STATYX_BASE = "https://api.statyx.io/v1";
 const ESPN_SCOREBOARD = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard";
-const ESPN_INJURIES = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/injuries";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -34,7 +33,6 @@ function aliasCode(value) {
   return aliases[code] || code;
 }
 
-// Aktuelles Datum und Uhrzeit in Deutschland
 function germanDateParts(date = new Date()) {
   const parts = new Intl.DateTimeFormat("en-GB", {
     timeZone: "Europe/Berlin",
@@ -61,12 +59,13 @@ function addDays(dateString, days) {
   return date.toISOString().slice(0, 10);
 }
 
-// Vor 12 Uhr: heutiger NBA-Spieltag.
-// Ab 12 Uhr: nächster NBA-Spieltag.
+// Vor 12 Uhr deutscher Zeit: vorheriger US-NBA-Spieltag.
+// Ab 12 Uhr deutscher Zeit: aktueller US-NBA-Spieltag.
 function getTargetSlateDate(now = new Date()) {
   const p = germanDateParts(now);
   const today = `${p.year}-${p.month}-${p.day}`;
-  return p.hour >= 12 ? addDays(today, 1) : today;
+
+  return p.hour < 12 ? addDays(today, -1) : today;
 }
 
 function easternDate(value) {
@@ -74,7 +73,6 @@ function easternDate(value) {
 
   const text = String(value);
 
-  // Reine Datumsangaben nicht durch Zeitzonen verschieben.
   if (/^\d{4}-\d{2}-\d{2}$/.test(text)) return text;
 
   const date = new Date(value);
@@ -330,7 +328,6 @@ async function handleData(env) {
   let espnGames = [];
   let scheduleSource = "";
 
-  // Statyx gezielt nach dem gewünschten NBA-Spieltag fragen.
   try {
     const schedule = await statyx(
       `/nba/schedule?date=${targetDate}&limit=100`,
@@ -338,6 +335,7 @@ async function handleData(env) {
     );
 
     statyxRows = rows(schedule);
+
     statyxGames = statyxRows
       .map(statyxGame)
       .filter(Boolean)
@@ -348,9 +346,9 @@ async function handleData(env) {
     errors.statyxSchedule = error.message;
   }
 
-  // ESPN gezielt für denselben NBA-Spieltag abrufen.
   try {
     const espnDate = targetDate.replace(/-/g, "");
+
     const scoreboard = await fetchJSON(
       `${ESPN_SCOREBOARD}?dates=${espnDate}`
     );
@@ -363,7 +361,6 @@ async function handleData(env) {
     errors.espnScoreboard = error.message;
   }
 
-  // Statyx bevorzugen; ESPN ergänzt Live-Spielstände.
   let games = statyxGames;
 
   if (!games.length && espnGames.length) {
@@ -392,7 +389,6 @@ async function handleData(env) {
     }
   }
 
-  // Verletzungen weiterhin aus Statyx laden.
   let injuryRows = [];
 
   try {
@@ -408,7 +404,6 @@ async function handleData(env) {
 
   const injuryData = buildInjuryData(injuryRows, games);
 
-  // Chronologisch sortieren.
   games.sort((a, b) =>
     new Date(a.gameTimeUTC || 0) - new Date(b.gameTimeUTC || 0)
   );
