@@ -1,0 +1,634 @@
+<!DOCTYPE html>
+<html lang="de" data-theme="auto">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <title>NBA heute Nacht</title>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;700&family=Barlow:wght@400;500&display=swap');
+
+    :root {
+      color-scheme: light;
+      --bg: #e8edf2;
+      --text: #14202e;
+      --muted: #5a6878;
+      --line: #c5cfda;
+      --link: #1f4fa3;
+      --green: #1f8a4c;
+      --red: #c93b3b;
+      --neutral: #6b7a8c;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) {
+        color-scheme: dark;
+        --bg: #101823;
+        --text: #e6edf5;
+        --muted: #93a3b6;
+        --line: #263446;
+        --link: #5b8def;
+        --green: #3ecf7a;
+        --red: #ff6b6b;
+        --neutral: #ffffff;
+      }
+    }
+
+    html[data-theme="dark"] {
+      color-scheme: dark;
+      --bg: #101823;
+      --text: #e6edf5;
+      --muted: #93a3b6;
+      --line: #263446;
+      --link: #5b8def;
+      --green: #3ecf7a;
+      --red: #ff6b6b;
+      --neutral: #ffffff;
+    }
+
+    html[data-theme="light"] {
+      color-scheme: light;
+      --bg: #e8edf2;
+      --text: #14202e;
+      --muted: #5a6878;
+      --line: #c5cfda;
+      --link: #1f4fa3;
+      --green: #1f8a4c;
+      --red: #c93b3b;
+      --neutral: #6b7a8c;
+    }
+
+    * { box-sizing: border-box; }
+    html { min-height: 100%; background: var(--bg); }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: var(--bg);
+      color: var(--text);
+      font-family: "Barlow", "Arial Narrow", system-ui, sans-serif;
+      font-size: 16px;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    #app {
+      width: min(100% - 36px, 560px);
+      margin: 0 auto;
+      padding: calc(22px + env(safe-area-inset-top)) 0 calc(28px + env(safe-area-inset-bottom));
+    }
+
+    h1, h2, h3, .team-code, .probability, .game-time {
+      font-family: "Barlow Semi Condensed", "Arial Narrow", system-ui, sans-serif;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: 40px;
+      line-height: 1.02;
+      font-weight: 700;
+      letter-spacing: -0.7px;
+    }
+
+    .date-line {
+      margin: 8px 0 24px;
+      color: var(--muted);
+      font-size: 14px;
+    }
+
+    .game {
+      border-top: 1px solid var(--line);
+      padding: 17px 0 19px;
+    }
+
+    .game-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      min-height: 36px;
+    }
+
+    .teams {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 7px;
+      min-width: 0;
+    }
+
+    .team {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      white-space: nowrap;
+    }
+
+    .team-code {
+      font-size: 22px;
+      font-weight: 700;
+      letter-spacing: .2px;
+    }
+
+    .team-logo {
+      display: inline-block;
+      flex: 0 0 32px;
+      width: 32px;
+      height: 32px;
+      object-fit: contain;
+      vertical-align: middle;
+    }
+
+    .badge {
+      display: inline-flex;
+      flex: 0 0 32px;
+      width: 32px;
+      height: 32px;
+      align-items: center;
+      justify-content: center;
+      border: 1px solid rgba(255,255,255,.55);
+      border-radius: 50%;
+      color: #fff;
+      font: 700 10px/1 "Barlow Semi Condensed", "Arial Narrow", sans-serif;
+      letter-spacing: -.2px;
+    }
+
+    .at {
+      color: var(--muted);
+      font-size: 14px;
+    }
+
+    .game-time {
+      flex: 0 0 auto;
+      color: var(--muted);
+      font-size: 16px;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+
+    .probabilities {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      margin-top: 14px;
+    }
+
+    .probability {
+      font-size: 28px;
+      line-height: 1;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .bar {
+      display: flex;
+      gap: 3px;
+      height: 10px;
+      margin: 10px 0 6px;
+      overflow: hidden;
+    }
+
+    .segment { min-width: 0; border-radius: 2px; }
+    .team-names {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      color: var(--muted);
+      font-size: 13px;
+    }
+    .team-names span:last-child { text-align: right; }
+
+    a {
+      color: var(--link);
+      text-decoration: underline;
+      text-underline-offset: 3px;
+    }
+
+    a:focus-visible {
+      outline: 2px solid var(--link);
+      outline-offset: 4px;
+      border-radius: 2px;
+    }
+
+    .details-link {
+      display: inline-flex;
+      align-items: center;
+      min-height: 34px;
+      margin-top: 7px;
+      font-size: 15px;
+      font-weight: 500;
+    }
+
+    .back-link {
+      display: inline-flex;
+      align-items: center;
+      min-height: 36px;
+      margin: 0 0 18px;
+      font-weight: 500;
+    }
+
+    .detail-title {
+      margin: 0 0 5px;
+      font-size: 26px;
+      line-height: 1.15;
+      font-weight: 700;
+    }
+
+    .detail-date {
+      color: var(--muted);
+      margin: 0 0 20px;
+      font-size: 14px;
+    }
+
+    .section {
+      border-top: 1px solid var(--line);
+      padding: 17px 0 15px;
+    }
+
+    .section h2 {
+      margin: 0 0 11px;
+      font-size: 26px;
+      line-height: 1.12;
+      font-weight: 700;
+    }
+
+    .section h3 {
+      margin: 13px 0 5px;
+      font-size: 19px;
+      font-weight: 700;
+    }
+
+    .section p { margin: 5px 0; }
+    .section ul {
+      margin: 0;
+      padding-left: 21px;
+    }
+    .section li { padding: 2px 0; }
+
+    .detail-tabs { display:flex; gap:8px; border-bottom:1px solid var(--line); margin:18px 0 0; }
+    .tab-button { appearance:none; border:0; border-bottom:3px solid transparent; border-radius:0; background:transparent; color:var(--muted); min-height:42px; padding:8px 10px 7px; font:500 15px "Barlow", "Arial Narrow", system-ui, sans-serif; cursor:pointer; }
+    .tab-button[aria-selected="true"] { color:var(--link); border-bottom-color:var(--link); font-weight:700; }
+    .tab-button:focus-visible { outline:2px solid var(--link); outline-offset:2px; }
+    .tab-panel[hidden] { display:none; }
+    .player-team-title { margin:17px 0 8px; font:700 20px "Barlow Semi Condensed", "Arial Narrow", sans-serif; display:flex; align-items:center; gap:8px; }
+    .player-identity { display:flex; align-items:center; gap:10px; min-width:0; }
+    .player-photo-wrap { position:relative; flex:0 0 52px; width:52px; height:52px; overflow:hidden; border-radius:50%; background:var(--line); }
+    .player-photo { display:block; width:100%; height:100%; object-fit:cover; object-position:center 20%; }
+    .player-photo-fallback { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; color:var(--text); font:700 15px "Barlow Semi Condensed",sans-serif; }
+    .player-photo-fallback[hidden] { display:none; }
+    .player-details { min-width:0; }
+    .player-row { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px 12px; align-items:center; border-top:1px solid var(--line); padding:11px 0; }
+    .player-name { font-weight:500; }
+    .player-meta { color:var(--muted); font-size:13px; }
+    .player-points { text-align:right; white-space:nowrap; padding:7px 9px; border-radius:8px; background:color-mix(in srgb, var(--green) 10%, transparent); }
+    .player-points strong { display:block; color:var(--green); font:700 32px/1 "Barlow Semi Condensed", "Arial Narrow", sans-serif; font-variant-numeric:tabular-nums; letter-spacing:-.4px; }
+    .player-points span { color:var(--muted); font-size:11px; }
+
+    .player-row.is-out { background:color-mix(in srgb, var(--red) 12%, transparent); border:1px solid color-mix(in srgb, var(--red) 35%, var(--line)); border-radius:10px; padding:10px; margin:7px 0; }
+    .player-row.is-out .player-name { color:var(--red); font-weight:700; }
+    .player-status { display:inline-flex; align-items:center; margin-left:7px; padding:3px 7px; border-radius:5px; background:var(--red); color:#fff; font-size:10px; font-weight:800; letter-spacing:.5px; vertical-align:middle; }
+    .player-row.is-uncertain { background:color-mix(in srgb, #d99016 9%, transparent); border-radius:10px; padding:10px; margin:7px 0; }
+    .player-status.is-uncertain { background:#a96b08; }
+    .player-points.is-out { background:transparent; padding:0 8px; }
+    .player-points.is-out strong { color:var(--red); font-size:20px; }
+    .player-points.is-out span { color:var(--red); font-weight:700; }
+
+    .projection-note { border-top:1px solid var(--line); margin-top:15px; padding-top:12px; color:var(--muted); font-size:13px; }
+
+    .not-checked {
+      border-top: 1px solid var(--line);
+      padding: 17px 0;
+      color: var(--muted);
+    }
+
+    footer {
+      border-top: 1px solid var(--line);
+      margin-top: 14px;
+      padding-top: 14px;
+      color: var(--muted);
+      font-size: 13px;
+      line-height: 1.5;
+    }
+
+    .error {
+      border: 1px solid var(--red);
+      padding: 12px;
+      color: var(--red);
+      overflow-wrap: anywhere;
+    }
+
+    @media (max-width: 380px) {
+      #app { width: min(100% - 28px, 560px); }
+      .team-code { font-size: 20px; }
+      .teams { gap: 5px; }
+      .team { gap: 4px; }
+      .badge { width: 30px; height: 30px; flex-basis: 30px; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { scroll-behavior: auto !important; }
+    }
+  </style>
+</head>
+<body>
+  <main id="app" aria-live="polite"><header><h1>NBA heute Nacht</h1><p class="date-line">Live-Daten werden geladen …</p></header><p class="not-checked">Bitte warten – NBA-Daten werden abgerufen.</p></main>
+
+  <script>
+    "use strict";
+
+    const teamColors = {
+      WAS: "#002B5C", BKN: "#2b2b2b", HOU: "#CE1141", TOR: "#B01238",
+      PHX: "#E56020", MEM: "#5D76A9", UTA: "#3E2680", CLE: "#860038",
+      SAC: "#5A2D81", MIA: "#98002E", OKC: "#007AC1", ATL: "#E03A3E",
+      SAS: "#6b6f73", NOP: "#0C2340", GSW: "#1D428A", MIL: "#00471B",
+      DET: "#C8102E", BOS: "#007A33", IND: "#002D62", LAC: "#C8102E"
+    };
+
+    // Keine fest eingebauten Beispieldaten: nur API-Daten werden angezeigt.
+    let games = [];
+
+    const app = document.getElementById("app");
+
+    function probabilityColor(value) {
+      if (value > 50) return "var(--green)";
+      if (value < 50) return "var(--red)";
+      return "var(--neutral)";
+    }
+
+    const nbaTeamIds = {
+      ATL: "1610612737",
+      BOS: "1610612738",
+      CLE: "1610612739",
+      NOP: "1610612740",
+      CHI: "1610612741",
+      DAL: "1610612742",
+      DEN: "1610612743",
+      GSW: "1610612744",
+      HOU: "1610612745",
+      LAC: "1610612746",
+      LAL: "1610612747",
+      MIA: "1610612748",
+      MIL: "1610612749",
+      MIN: "1610612750",
+      BKN: "1610612751",
+      NYK: "1610612752",
+      ORL: "1610612753",
+      IND: "1610612754",
+      PHI: "1610612755",
+      PHX: "1610612756",
+      POR: "1610612757",
+      SAC: "1610612758",
+      SAS: "1610612759",
+      OKC: "1610612760",
+      TOR: "1610612761",
+      UTA: "1610612762",
+      MEM: "1610612763",
+      WAS: "1610612764",
+      DET: "1610612765",
+      CHA: "1610612766"
+    };
+
+    const teamCodeAliases = { WSH: "WAS", WAS: "WAS", GS: "GSW", NY: "NYK", NO: "NOP", SA: "SAS", PHO: "PHX", UTAH: "UTA", BKN: "BKN", BRK: "BKN", CHA: "CHA" };
+    function badge(code) {
+      code = teamCodeAliases[code] || code;
+      const teamId = nbaTeamIds[code];
+      const initials = escapeHTML(code || "NBA");
+      if (!teamId) return `<span class="badge">${initials}</span>`;
+      const logoUrl = `https://cdn.nba.com/logos/nba/${teamId}/global/L/logo.svg`;
+      return `<img class="team-logo" src="${logoUrl}" alt="${initials}-Teamlogo" width="32" height="32" loading="eager" referrerpolicy="no-referrer" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'badge',textContent:'${initials}'}))">`;
+    }
+
+    function gameHeader(game) {
+      const awayProbability = Number.isFinite(game.awayWinProbability) ? Math.round(game.awayWinProbability) : null;
+      const homeProbability = Number.isFinite(game.homeWinProbability) ? Math.round(game.homeWinProbability) : null;
+      const hasPrediction = game.predictionAvailable && awayProbability !== null && homeProbability !== null;
+      const awayColor = hasPrediction ? probabilityColor(awayProbability) : "var(--neutral)";
+      const homeColor = hasPrediction ? probabilityColor(homeProbability) : "var(--neutral)";
+      const time = game.gameTimeUTC
+        ? new Intl.DateTimeFormat("de-DE", { weekday: "short", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", timeZone: "Europe/Berlin" }).format(new Date(game.gameTimeUTC)) + " Uhr"
+        : (game.t ? `${game.day ? game.day + " " : ""}${game.t} Uhr` : "Spielzeit offen");
+
+      return `
+        <div class="game-head">
+          <div class="teams" aria-label="${escapeHTML(game.away[1])} gegen ${escapeHTML(game.home[1])}">
+            <span class="team">${badge(game.away[0])}<span class="team-code">${escapeHTML(game.away[0])}</span></span>
+            <span class="at">@</span>
+            <span class="team">${badge(game.home[0])}<span class="team-code">${escapeHTML(game.home[0])}</span></span>
+          </div>
+          <time class="game-time">${escapeHTML(time)}</time>
+        </div>
+        ${hasPrediction ? `
+          <div class="probabilities" aria-label="NBA-Predict-Modell-Siegwahrscheinlichkeiten">
+            <span class="probability" style="color:${awayColor}">${awayProbability}%</span>
+            <span class="probability" style="color:${homeColor}">${homeProbability}%</span>
+          </div>
+          <div class="bar" role="img" aria-label="${escapeHTML(game.away[1])} ${awayProbability} Prozent, ${escapeHTML(game.home[1])} ${homeProbability} Prozent">
+            <span class="segment" style="flex:${awayProbability};background:${awayColor}"></span>
+            <span class="segment" style="flex:${homeProbability};background:${homeColor}"></span>
+          </div>` : `<p class="not-checked">Für dieses Spiel liegt derzeit keine belastbare NBA-Predict-Modellprognose vor.</p>`}
+        <div class="team-names"><span>${escapeHTML(game.away[1])}</span><span>${escapeHTML(game.home[1])}</span></div>
+        ${game.gameStatusText ? `<p class="player-meta">${escapeHTML(game.gameStatusText)}</p>` : ""}`;
+    }
+
+    function footer() {
+      const stamp = window.nbaUpdatedAt
+        ? new Intl.DateTimeFormat("de-DE", { dateStyle: "short", timeStyle: "short", timeZone: "Europe/Berlin" }).format(new Date(window.nbaUpdatedAt))
+        : "noch nicht aktualisiert";
+      return `<footer>
+        Spielplan und Status: Live-Datenquelle. Letzte Datenaktualisierung: ${escapeHTML(stamp)}. Modellwerte werden nur bei verfügbaren Quelldaten angezeigt.
+      </footer>`;
+    }
+
+    function renderOverview() {
+      const date = new Intl.DateTimeFormat("de-DE", {
+        weekday: "long", day: "2-digit", month: "long", year: "numeric",
+        timeZone: "Europe/Berlin"
+      }).format(new Date());
+
+      const rows = games.map(game => `
+        <article class="game">
+          ${gameHeader(game)}
+          <a class="details-link" href="#${encodeURIComponent(game.id)}">Details ansehen</a>
+        </article>`).join("");
+
+      app.innerHTML = `
+        <header>
+          <h1>NBA heute Nacht</h1>
+          <p class="date-line">${date} · Alle Zeiten in MEZ</p>
+        </header>
+        <section aria-label="NBA-Spiele">${rows || '<p class="not-checked">Aktuell sind keine Spiele im ESPN-Spielplan verfügbar.</p>'}</section>
+        ${footer()}`;
+      document.title = "NBA heute Nacht";
+    }
+
+    function renderList(items) {
+      if (!Array.isArray(items) || items.length === 0) {
+        return "<p>Keine Angaben gelistet.</p>";
+      }
+      return `<ul>${items.map(item => `<li>${escapeHTML(item)}</li>`).join("")}</ul>`;
+    }
+
+    function escapeHTML(value) {
+      return String(value).replace(/[&<>"']/g, char => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+      }[char]));
+    }
+
+    const nbaPlayerIds = {"Anthony Davis": "203076", "KyShawn George": "1642273", "AJ Dybantsa": "1643407", "Trae Young": "1629027", "Julius Randle": "203944", "Michael Porter Jr.": "1629008", "Kevin Durant": "201142", "Alperen Şengün": "1630578", "Amen Thompson": "1641708", "Jabari Smith Jr.": "1631095", "Scottie Barnes": "1630567", "RJ Barrett": "1629628", "Immanuel Quickley": "1630193", "Ja'Kobe Walter": "1642269", "Devin Booker": "1626164", "Jalen Green": "1630224", "Dillon Brooks": "1628415", "Collin Gillespie": "1631221", "Ty Jerome": "1629660", "Cedric Coward": "1642907", "Zach Edey": "1641744", "Keyonte George": "1641718", "Lauri Markkanen": "1628374", "Darryn Peterson": "1643408", "Brice Sensabaugh": "1641739", "Donovan Mitchell": "1628378", "James Harden": "201935", "Evan Mobley": "1630596", "Jarrett Allen": "1628386", "Zach LaVine": "203897", "Domantas Sabonis": "1627734", "Keegan Murray": "1631099", "Giannis Antetokounmpo": "203507", "Tyler Herro": "1629639", "Bam Adebayo": "1628389", "De'Andre Hunter": "1629631", "Shai Gilgeous-Alexander": "1628983", "Kenrich Williams": "1629026", "Ajay Mitchell": "1642349", "Isaiah Hartenstein": "1628392", "Nickeil Alexander-Walker": "1629638", "Jalen Johnson": "1630552", "Onyeka Okongwu": "1630168", "Dyson Daniels": "1630700", "Victor Wembanyama": "1641705", "Devin Vassell": "1630170", "Julian Champagnie": "1630577", "Stephon Castle": "1642264", "Zion Williamson": "1629627", "Dylan Harper": "1642844", "Jeremiah Fears": "1642847", "Trey Murphy III": "1630530", "Stephen Curry": "201939", "Yaxel Lendeborg": "1642865", "Brandin Podziemski": "1641764", "De'Anthony Melton": "1629001", "Ryan Rollins": "1631157", "Myles Turner": "1626167", "Jaime Jaquez Jr.": "1631170", "Cade Cunningham": "1630595", "Paul Reed": "1630194", "Daniss Jenkins": "1642450", "Ausar Thompson": "1641709", "Jayson Tatum": "1628369", "Duncan Robinson": "1629130", "Payton Pritchard": "1630202", "Derrick White": "1628401", "Pascal Siakam": "1627783", "Tyrese Haliburton": "1630169", "Andrew Nembhard": "1629614", "Aaron Nesmith": "1630174", "Darius Garland": "1629636", "Derrick Jones Jr.": "1627884", "Kelly Oubre Jr.": "1626162", "Ivica Zubac": "1627826"};
+
+    function playerInitials(name) {
+      return String(name).split(/\s+/).slice(0,2).map(part => part[0] || "").join("").toUpperCase();
+    }
+
+    function playerPortrait(name) {
+      const id = nbaPlayerIds[name];
+      const initials = escapeHTML(playerInitials(name));
+      if (!id) return `<div class="player-photo-wrap"><span class="player-photo-fallback">${initials}</span></div>`;
+      const url = `https://cdn.nba.com/headshots/nba/latest/260x190/${id}.png`;
+      return `<div class="player-photo-wrap">
+        <img class="player-photo" src="${url}" alt="Porträt von ${escapeHTML(name)}" loading="lazy"
+          onerror="this.style.display='none';this.nextElementSibling.hidden=false">
+        <span class="player-photo-fallback" hidden>${initials}</span>
+      </div>`;
+    }
+
+
+    const playerStatuses = {}; // Keine globalen, veralteten Beispiel-Verletzungslisten verwenden.
+    function renderPlayerProjections(game) {
+      const rows = Array.isArray(game.d.players) ? game.d.players : [];
+      if (!rows.length) return `<p class="not-checked">Für dieses Spiel liegen noch keine Spieler-Prognosen vor.</p>`;
+      return [game.away, game.home].map(team => {
+        const teamRows = rows.filter(row => row[0] === team[0]).sort((a,b) => b[3]-a[3]);
+        if (!teamRows.length) return "";
+        return `<h3 class="player-team-title">${badge(team[0])} ${escapeHTML(team[1])}</h3>
+          ${teamRows.map(row => {
+            const status = row[6] || (window.nbaInjuries && window.nbaInjuries[row[1]]) || playerStatuses[row[1]] || "";
+            const isOut = status === "OUT";
+            const isUncertain = status === "FRAGLICH" || status === "DOUBTFUL";
+            const rowClass = isOut ? " is-out" : (isUncertain ? " is-uncertain" : "");
+            const statusLabel = isOut ? "OUT" : status;
+            const points = isOut
+              ? `<div class="player-points is-out"><strong>—</strong><span>OUT</span></div>`
+              : `<div class="player-points"><strong>${(Number.isFinite(Number(row[3])) ? Number(row[3]).toLocaleString("de-DE",{minimumFractionDigits:1,maximumFractionDigits:1}) : "–")}</strong><span>erwartete Punkte</span></div>`;
+            return `<div class="player-row${rowClass}">
+              <div class="player-identity">${playerPortrait(row[1])}<div class="player-details">
+                <div class="player-name">${escapeHTML(row[1])}${statusLabel ? `<span class="player-status${isUncertain ? " is-uncertain" : ""}">${statusLabel}</span>` : ""}</div>
+                <div class="player-meta">${isOut ? "Für dieses Spiel nicht verfügbar" : `${row[2]} Min. erwartet · ${row[4] ?? "–"} REB · ${row[5] ?? "–"} AST${isUncertain ? " · Einsatz nicht sicher" : ""}`}</div>
+              </div></div>${points}</div>`;
+          }).join("")}`;
+      }).join("");
+    }
+
+    function renderDetails(game) {
+      const hasDetails = Boolean(game.d);
+      let detailContent = "";
+      if (hasDetails) {
+        const out = Array.isArray(game.d.out) ? game.d.out : [];
+        const teamOut = [game.away, game.home].map(team => {
+          const entry = out.find(row => row[0] === team[0]);
+          if (!entry || (!entry[1] && !entry[2])) return `<h3>${escapeHTML(team[1])}</h3><p>Keine Ausfälle gelistet.</p>`;
+          return `<h3>${escapeHTML(team[1])}</h3>
+            ${entry[1] ? `<p><strong>Aus:</strong> ${escapeHTML(entry[1])}</p>` : ""}
+            ${entry[2] ? `<p><strong>Fraglich:</strong> ${escapeHTML(entry[2])}</p>` : ""}`;
+        }).join("");
+
+        detailContent = `
+          <div class="detail-tabs" role="tablist" aria-label="Spieldetails">
+            <button class="tab-button" type="button" role="tab" id="analysis-tab" aria-controls="analysis-panel" aria-selected="true" data-detail-tab="analysis">Analyse</button>
+            <button class="tab-button" type="button" role="tab" id="players-tab" aria-controls="players-panel" aria-selected="false" data-detail-tab="players">Spieler-Prognosen</button>
+          </div>
+          <section class="tab-panel section" id="analysis-panel" role="tabpanel">
+            <section><h2>Ausfälle</h2>${teamOut}</section>
+            <section class="section"><h2>Worauf du achten solltest</h2>${renderList(game.d.watch)}</section>
+            <section class="section"><h2>Matchups</h2>${renderList(game.d.match)}</section>
+          </section>
+          <section class="tab-panel section" id="players-panel" role="tabpanel" hidden>
+            <h2>Spieler-Prognosen</h2>
+            <p class="player-meta">NBA Predict Modellprognose: Saisonwerte (55 %), letzte 10 Spiele (25 %) und letzte 5 Spiele (20 %), angepasst an Einsatzzeit, Heimvorteil und Verletzungsstatus.</p>
+            ${renderPlayerProjections(game)}
+            <p class="projection-note">Eigene statistische Erwartungswerte, keine garantierten Ergebnisse. Die letzten Spiele fließen ein, sofern verifizierte Spieldaten verfügbar sind. Verletzungsstatus kann die Einsatzzeit kurzfristig verändern.</p>
+          </section>`;
+      } else {
+        detailContent = `<p class="not-checked">Details wurden noch nicht geprüft.</p>`;
+      }
+
+      app.innerHTML = `<a class="back-link" href="#">← Zur Übersicht</a><article>${gameHeader(game)}${detailContent}</article>${footer()}`;
+      document.title = `${game.away[0]} @ ${game.home[0]} – NBA Prediction`;
+    }
+
+    if (!app.dataset.tabsBound) {
+      app.addEventListener("click", event => {
+        const button = event.target.closest("[data-detail-tab]");
+        if (!button) return;
+        const isPlayers = button.dataset.detailTab === "players";
+        const analysisTab = app.querySelector("#analysis-tab");
+        const playersTab = app.querySelector("#players-tab");
+        const analysisPanel = app.querySelector("#analysis-panel");
+        const playersPanel = app.querySelector("#players-panel");
+        if (!analysisTab || !playersTab || !analysisPanel || !playersPanel) return;
+        analysisTab.setAttribute("aria-selected", String(!isPlayers));
+        playersTab.setAttribute("aria-selected", String(isPlayers));
+        analysisPanel.hidden = isPlayers;
+        playersPanel.hidden = !isPlayers;
+      });
+      app.dataset.tabsBound = "true";
+    }
+
+    async function refreshLiveData() {
+      try {
+        const response = await fetch("/api/nba-data", { cache: "no-store" });
+        if (!response.ok) throw new Error("Live-Daten konnten nicht geladen werden (HTTP " + response.status + ")");
+        const payload = await response.json();
+        if (!Array.isArray(payload.games)) throw new Error("Die Datenquelle hat keinen gültigen Spielplan geliefert.");
+
+        window.nbaUpdatedAt = payload.updatedAt || new Date().toISOString();
+        window.nbaInjuries = payload.injuries || {};
+        games = payload.games.map(item => ({
+          id: String(item.gameId || `${item.away}-${item.home}`),
+          away: [item.away, item.awayName || item.away],
+          home: [item.home, item.homeName || item.home],
+          gameTimeUTC: item.gameTimeUTC || "",
+          gameStatusText: item.gameStatusText || "",
+          awayWinProbability: Number.isFinite(item.awayWinProbability) ? item.awayWinProbability : null,
+          homeWinProbability: Number.isFinite(item.homeWinProbability) ? item.homeWinProbability : null,
+          predictionAvailable: item.predictionAvailable === true,
+          d: { out: item.out || [], watch: item.watch || [], match: item.match || [], players: item.players || [], model: item.predictionSource || "Basis-Modell" }
+        }));
+        render();
+      } catch (error) {
+        console.error("NBA Live-Update:", error);
+        if (!games.length) {
+          app.innerHTML = `<p class="error">Live-Daten konnten nicht geladen werden: ${escapeHTML(error.message)}</p>`;
+        }
+      }
+    }
+
+    function render() {
+      try {
+        const id = decodeURIComponent(location.hash.slice(1));
+        if (!id) {
+          renderOverview();
+          return;
+        }
+        const game = games.find(item => item.id === id);
+        if (game) {
+          renderDetails(game);
+        } else {
+          renderOverview();
+        }
+      } catch (error) {
+        app.innerHTML = `<p class="error">Fehler beim Rendern: ${escapeHTML(error && error.message ? error.message : error)}</p>`;
+        document.title = "Fehler – NBA heute Nacht";
+      }
+    }
+
+    window.addEventListener("hashchange", () => {
+      render();
+      window.scrollTo(0, 0);
+    });
+
+    render();
+    refreshLiveData();
+    window.setInterval(refreshLiveData, 30 * 60 * 1000);
+  </script>
+</body>
+</html>
