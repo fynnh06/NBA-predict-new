@@ -434,7 +434,7 @@
         ? new Intl.DateTimeFormat("de-DE", { dateStyle: "short", timeStyle: "short", timeZone: "Europe/Berlin" }).format(new Date(window.nbaUpdatedAt))
         : "noch nicht aktualisiert";
       return `<footer>
-        Spielplan und Status: Live-Datenquelle. Letzte Datenaktualisierung: ${escapeHTML(stamp)}. Modellwerte werden nur bei verfügbaren Quelldaten angezeigt.
+        Spielplan: Statyx; Live-Spielstände: ESPN als Ergänzung. Letzte Datenaktualisierung: ${escapeHTML(stamp)}. Modellwerte werden nur bei verfügbaren Quelldaten angezeigt.
       </footer>`;
     }
 
@@ -455,7 +455,7 @@
           <h1>NBA heute Nacht</h1>
           <p class="date-line">${date} · Alle Zeiten in MEZ</p>
         </header>
-        <section aria-label="NBA-Spiele">${rows || '<p class="not-checked">Aktuell sind keine NBA-Spiele von BigBallsData verfügbar.</p>'}</section>
+        <section aria-label="NBA-Spiele">${rows || '<p class="not-checked">Aktuell sind keine Spiele im ESPN-Spielplan verfügbar.</p>'}</section>
         ${footer()}`;
       document.title = "NBA heute Nacht";
     }
@@ -543,9 +543,9 @@
           </section>
           <section class="tab-panel section" id="players-panel" role="tabpanel" hidden>
             <h2>Spieler-Prognosen</h2>
-            <p class="player-meta">NBA Predict Modellprognose: Saisonwerte (55 %), letzte 10 Spiele (25 %) und letzte 5 Spiele (20 %), angepasst an Einsatzzeit, Heimvorteil und Verletzungsstatus.</p>
+            <p class="player-meta">Spieler-Prognosen werden erst angezeigt, wenn verifizierte Saison- und Spielverlaufsdaten für die beteiligten Spieler vorliegen. Verletzungsstatus und erwartete Einsatzzeit werden dabei berücksichtigt.</p>
             ${renderPlayerProjections(game)}
-            <p class="projection-note">Eigene statistische Erwartungswerte, keine garantierten Ergebnisse. Die letzten Spiele fließen ein, sofern verifizierte Spieldaten verfügbar sind. Verletzungsstatus kann die Einsatzzeit kurzfristig verändern.</p>
+            <p class="projection-note">Es werden keine Spielerwerte geschätzt oder erfunden. Fehlende historische Daten bleiben ausdrücklich als nicht verfügbar gekennzeichnet.</p>
           </section>`;
       } else {
         detailContent = `<p class="not-checked">Details wurden noch nicht geprüft.</p>`;
